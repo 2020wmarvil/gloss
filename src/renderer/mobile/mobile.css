@@ -12,6 +12,23 @@ html { touch-action: pan-x pan-y; }
   overscroll-behavior: none;
 }
 
+/* iOS 26 draws a soft blur under the status bar of a home-screen app unless a fixed, opaque bar
+   touches the top edge, and the blur runs past the status bar into the header's title. This cap
+   is that bar: WebKit tints the status bar with its color instead of blurring. */
+.m-page::before {
+  content: '';
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: env(safe-area-inset-top);
+  background: var(--bg);
+  z-index: 20;
+  pointer-events: none;
+}
+/* The image viewer runs dark to the top edge, so the cap steps aside for it. */
+.m-page:has(.m-lightbox)::before { display: none; }
+
 .m-screen {
   height: 100dvh;
   display: flex;
