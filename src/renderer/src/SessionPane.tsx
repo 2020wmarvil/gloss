@@ -189,6 +189,7 @@ export function SessionPane(props: Props): React.JSX.Element {
       ) : (
         <Conversation
           obsidianVault={obsidianVault}
+          chat={isChat}
           key={id}
           open={shown}
           agentName={agentName}

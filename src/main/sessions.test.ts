@@ -2568,12 +2568,14 @@ describe('SessionManager', () => {
 
     it('starts a chat in the vault, listed under Chats, with the chat instructions', async () => {
       const chat = manager.startSession(ROOT, 'fake')
-      expect(chat).toMatchObject({ cwd: '/notes/brain', project: ROOT })
+      // Titled "New chat", not after the vault's folder, until the first message names it.
+      expect(chat).toMatchObject({ cwd: '/notes/brain', project: ROOT, title: 'New chat' })
       // The default vault may not exist yet.
       expect(prepared).toEqual(['/notes/brain'])
       await manager.send(chat.id, 'What did I decide about the move?', null)
       expect(state.cwds.get(store.getSession(chat.id)!.acpSessionId)).toBe('/notes/brain')
       expect(instructions(0)).toContain(CHAT_INSTRUCTIONS)
+      expect(store.getSession(chat.id)!.title).not.toBe('New chat')
       // The vault doesn't become a project of its own.
       expect(manager.listProjects().map((p) => p.path)).toEqual([ROOT])
     })

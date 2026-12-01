@@ -34,7 +34,7 @@ import type {
   Worktree
 } from '../shared/types'
 import { canFork, canRewind, type RewindPoint } from '../shared/composer'
-import { CHAT_INSTRUCTIONS, CHATS_NAME, NO_SECOND_BRAIN } from '../shared/chats'
+import { CHAT_INSTRUCTIONS, CHATS_NAME, NEW_CHAT_TITLE, NO_SECOND_BRAIN } from '../shared/chats'
 import { AGENT_INSTRUCTIONS, FORK_NOTE, FORK_SUMMARY_LABEL, FORK_SUMMARY_PROMPT, forkWireText, pinAnchor, wireText, withForkSummary, withPins } from '../shared/wire'
 import {
   findingsBlocks,
@@ -508,6 +508,11 @@ export class SessionManager {
     return vault
   }
 
+  /** A session's title before it has one: "New chat" for a chat, else its folder's name. */
+  private untitled(cwd: string, project?: string): string {
+    return project && this.isChats(project) ? NEW_CHAT_TITLE : folderName(cwd)
+  }
+
   private refuseChats(path: string, what: string): void {
     if (this.isChats(path)) throw new Error(what)
   }
@@ -777,7 +782,7 @@ export class SessionManager {
     const id = randomUUID()
     const session: Session = {
       id, agentId, acpSessionId: `gloss-new:${id}`, cwd,
-      title: folderName(cwd), createdAt: this.now(),
+      title: this.untitled(cwd, project), createdAt: this.now(),
       ...(project ? { project } : {})
     }
     this.deps.store.insertSession(session)
@@ -804,7 +809,7 @@ export class SessionManager {
       agentId,
       acpSessionId: res.sessionId,
       cwd,
-      title: review?.title ?? folderName(cwd),
+      title: review?.title ?? this.untitled(cwd, project),
       // The agent would title a review after the first pass's prompt.
       ...(review
         ? { titleSet: true as const, review: { baseRef: review.baseRef, ...(review.headRef ? { headRef: review.headRef } : {}) }, draft: true as const }
@@ -1064,7 +1069,7 @@ export class SessionManager {
       agentId,
       acpSessionId,
       cwd,
-      title: title.trim() || folderName(cwd),
+      title: title.trim() || this.untitled(cwd, project),
       createdAt: Number.isFinite(listed) ? listed : this.now(),
       ...(project && !samePath(project, cwd) ? { project } : {})
     }
@@ -2640,8 +2645,9 @@ export class SessionManager {
     if (rt.branchToRename && !rt.renamingBranch) await this.renameBranch(sessionId, session.titleSet ? session.title : text)
     const seed = this.deps.store.rewindState(sessionId)?.context
     const wire = originalWire ?? `${seed?.text ?? ''}${this.wire(sessionId, text, threadId, attachments, fromThread, forkSummary)}`
-    // Only a session still named after its folder takes its title from the first message.
-    const retitle = this.deps.store.countUserMessages(sessionId) === 0 && session.title === folderName(session.cwd)
+    // Only a session still untitled (named after its folder, or a new chat) takes its title from the first message.
+    const retitle = this.deps.store.countUserMessages(sessionId) === 0 &&
+      (session.title === folderName(session.cwd) || session.title === this.untitled(session.cwd, session.project))
     const message: Message = {
       id: randomUUID(),
       sessionId,

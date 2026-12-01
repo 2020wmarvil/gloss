@@ -9,6 +9,9 @@ export function chatsFolder(settingsPath: string): string {
   return `${settingsPath.slice(0, cut + 1)}chats`
 }
 
+/** A new chat's title until its first message names it (a project session's is its folder's name). */
+export const NEW_CHAT_TITLE = 'New chat'
+
 /** Why New chat can't start. */
 export const NO_SECOND_BRAIN = "The second brain folder in Settings doesn't exist. Fix it, or clear it to use Gloss's own."
 
