@@ -250,6 +250,7 @@ function agentApp(state: FakeAgent): acp.AgentApp {
       return { outcome: 'injected' }
     })
     .onRequest(acp.methods.agent.session.list, (ctx) => {
+      if (!state.signedIn) throw acp.RequestError.authRequired()
       const saved = [...state.transcripts.keys()]
         .filter((id) => state.sessions.has(id) && !state.listed.some((s) => s.sessionId === id))
         .map((id): acp.SessionInfo => ({ sessionId: id, cwd: state.cwds.get(id) ?? '', updatedAt: state.updatedAt.get(id) }))
@@ -1805,6 +1806,20 @@ describe('SessionManager', () => {
     manager.dismissSignIn('fake')
     await expect(turn).rejects.toThrow('Sign-in was cancelled.')
     expect(manager.openSession(session.id).messages.filter((m) => m.role === 'user')).toHaveLength(1)
+  })
+
+  it("lists the agent's sessions signed out without asking to sign in, unless retried", async () => {
+    state.authMethods = [{ id: 'oauth', name: 'Log in' }]
+    state.canList = true
+    state.signedIn = false
+    // Being signed out of an agent is fine: the background listing doesn't prompt.
+    await expect(manager.agentSessions('/w', 'fake')).rejects.toThrow('Not signed in to Fake Agent.')
+    expect(events.some((e) => e.type === 'authRequired')).toBe(false)
+    // The user's Retry does.
+    const listed = manager.agentSessions('/w', 'fake', true)
+    await vi.waitFor(() => expect(events.some((e) => e.type === 'authRequired')).toBe(true))
+    await expect(manager.signIn('fake', 'oauth')).resolves.toEqual({ ok: true })
+    await expect(listed).resolves.toEqual([])
   })
 
   it('reports auth_required as an error when the agent offers no sign-in methods', async () => {

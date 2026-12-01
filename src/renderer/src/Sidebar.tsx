@@ -150,16 +150,18 @@ export function Sidebar(props: Props): React.JSX.Element {
   const [menuFor, setMenuFor] = useState<string | null>(null)
   const [renaming, setRenaming] = useState<string | null>(null)
   const [confirmDelete, setConfirmDelete] = useState<{ project: Project; sessions: number } | null>(null)
-  // Clicks elsewhere and Escape close the menus.
+  // Clicks elsewhere and Escape close the menus, but not those meant for a dialog over them
+  // (the sign-in prompt the agent menu's retry can open): the menu is still there behind it.
   useEffect(() => {
     if (!switcherOpen && !agentMenuOpen && menuFor === null) return
-    const close = (): void => {
+    const close = (e: Event): void => {
+      if ((e.target instanceof Element && e.target.closest('[role="dialog"]')) || document.querySelector('[aria-modal="true"]')) return
       setSwitcherOpen(false)
       setAgentMenuOpen(false)
       setMenuFor(null)
     }
     const onKey = (e: KeyboardEvent): void => {
-      if (e.key === 'Escape') close()
+      if (e.key === 'Escape') close(e)
     }
     window.addEventListener('click', close)
     window.addEventListener('contextmenu', close)
@@ -206,6 +208,9 @@ export function Sidebar(props: Props): React.JSX.Element {
     place === 'folder' ? 'the project folder' : place === 'worktree' ? 'a new worktree' : (props.placeBranch ?? folderName(place))
 
   /** "Limit · 3:40 PM" on an agent whose plan limit is reached, until the window resets. */
+  /** Why the agent's own sessions couldn't be listed here, if they couldn't. */
+  const listError = (agentId: string): string | undefined => props.agentSessionsErrors.find((e) => e.agentId === agentId)?.message
+
   const limitNote = (agentId: string): React.JSX.Element | null => {
     const reached = (props.rateLimits[agentId] ?? []).filter((l) => l.status === 'rejected')
     if (!reached.length) return null
@@ -542,6 +547,19 @@ export function Sidebar(props: Props): React.JSX.Element {
                     {a.available === false && <small>{a.id === 'claude' || a.id === 'codex' || a.id === 'antigravity' ? ' (unavailable)' : ' (set up in Settings)'}</small>}
                     {limitNote(a.id)}
                   </button>
+                  {/* Its sessions couldn't be listed (often just signed out, which is fine): retrying may ask to sign in. */}
+                  {listError(a.id) && (
+                    <button
+                      className="agent-retry"
+                      tabIndex={-1}
+                      aria-label={`Retry listing ${a.name} sessions`}
+                      title={`${a.name}'s own sessions couldn't be listed: ${listError(a.id)}
+Click to retry.`}
+                      onClick={() => props.onRetryAgentSessions(a.id)}
+                    >
+                      <CircleAlert />
+                    </button>
+                  )}
                   <button
                     className={a.id === props.defaultAgent ? 'agent-star on' : 'agent-star'}
                     role="menuitemradio"
@@ -612,13 +630,6 @@ export function Sidebar(props: Props): React.JSX.Element {
                   <li key={row.session.id}>{sessionRow(row.session, row.at)}</li>
                 )
               )}
-              {props.agentSessionsErrors.map((e) => (
-                <li key={e.agentId} className="agent-unavailable" title={e.message}>
-                  <CircleAlert aria-hidden />
-                  <span>{e.name} sessions unavailable</span>
-                  <button className="link-button" onClick={() => props.onRetryAgentSessions(e.agentId)}>Retry</button>
-                </li>
-              ))}
             </ul>
           </>
         )}

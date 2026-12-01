@@ -311,6 +311,7 @@ Agent-agnostic, driven entirely by ACP. No agent-specific login code.
 
 - In `initialize`, advertise `clientCapabilities.auth.terminal: true`. Keep the agent's `authMethods` from the response.
 - A request failing with ACP's `auth_required` error (JSON-RPC code `-32000`) during session creation or opening shows a "Sign in" prompt listing the agent's `authMethods` by `name` and `description`. During a turn, the failure ends the turn and offers **Sign in** on its notice instead. Clicking it opens that prompt, then resends the original message after successful sign-in.
+- Being signed out of an agent is a normal state, so work the user didn't ask for never prompts. Listing an agent's own sessions in the background fails quietly with "Not signed in to <agent>." The agent's row in the New session menu then shows a small alert icon, with the reason on hover. Clicking it retries the listing, and only that retry may show the "Sign in" prompt.
 - Running a method depends on its kind:
   - **Agent method** (no `type`): call `authenticate({ methodId })`. The agent handles the login.
   - **Terminal method** (`type: 'terminal'`): run the agent's own `command` with the method's `args` appended and its `env` merged in, in a visible system terminal window. The login may be interactive, and Gloss has no embedded terminal. Wait for it to exit.

@@ -312,6 +312,13 @@ const JOBS_SETTLE_MS = 1500
 /** How often to check the history of a session with quiet jobs. Listing took about 20 ms live. */
 const QUIET_JOB_POLL_MS = 3000
 
+/** A background request found the agent signed out, and didn't ask the user to sign in. */
+export class NotSignedInError extends Error {
+  constructor(agentName: string) {
+    super(`Not signed in to ${agentName}.`)
+  }
+}
+
 export class SignInCancelledError extends Error {
   constructor() {
     super('Sign-in was cancelled.')
@@ -687,15 +694,17 @@ export class SessionManager {
 
   /**
    * Runs `op` against the agent's connection. If it fails with auth_required,
-   * asks the user to sign in and retries.
+   * asks the user to sign in and retries. Work the user didn't ask for (`signIn: false`)
+   * never asks: being signed out of an agent is fine until the user uses it.
    */
-  private async withAgent<T>(agentId: string, op: (conn: AgentConnection) => Promise<T>): Promise<T> {
+  private async withAgent<T>(agentId: string, op: (conn: AgentConnection) => Promise<T>, signIn = true): Promise<T> {
     for (;;) {
       const conn = await this.connection(agentId)
       try {
         return await op(conn)
       } catch (err) {
         if (!isAuthRequired(err) || conn.authMethods.length === 0) throw err
+        if (!signIn) throw new NotSignedInError(this.deps.getAgentConfig(agentId).name)
         const ok = await this.requestSignIn(agentId, conn)
         if (!ok) throw new SignInCancelledError()
       }
@@ -1802,7 +1811,7 @@ export class SessionManager {
    * The agent's sessions in `cwd` that Gloss has no record of (session/list, when
    * advertised). Gloss's own sessions there take the agent's title unless renamed in Gloss.
    */
-  async agentSessions(cwd: string, agentId: string): Promise<AgentSession[]> {
+  async agentSessions(cwd: string, agentId: string, signIn = false): Promise<AgentSession[]> {
     // Chats list the agent's sessions in the vault (SPEC → Chats), which has no worktrees.
     const chats = this.isChats(cwd)
     const folder = chats ? this.deps.chats?.vault() : cwd
@@ -1828,7 +1837,7 @@ export class SessionManager {
         if (deleted.has(s.sessionId) && conn.canDeleteSessions) void conn.deleteSession(s.sessionId).catch(() => {})
       }
       return sessions
-    })
+    }, signIn)
     const { store } = this.deps
     const mine = new Map(
       store

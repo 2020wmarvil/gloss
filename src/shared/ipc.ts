@@ -303,8 +303,11 @@ export type GlossApi = {
     list(): Promise<Project[]>
     /** Native folder picker; adds the folder as a project. Resolves to null if cancelled. */
     open(): Promise<Project | null>
-    /** The agent's own sessions in the folder that Gloss has no record of. Empty if the agent can't list them. */
-    agentSessions(path: string, agentId: string): Promise<AgentSession[]>
+    /**
+     * The agent's own sessions in the folder that Gloss has no record of. Empty if the agent can't list them.
+     * Signed out, it rejects, unless `signIn` (the user's Retry), which asks the user to sign in first.
+     */
+    agentSessions(path: string, agentId: string, signIn?: boolean): Promise<AgentSession[]>
     /** Deletes the project and its sessions (the agent's copies too). Resolves to a warning if some agent copies couldn't be deleted. */
     delete(path: string): Promise<string | null>
     /** The signed-in GitHub user's repositories, through `gh`. */
