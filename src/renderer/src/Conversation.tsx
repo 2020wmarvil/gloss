@@ -27,6 +27,8 @@ type Props = {
   git: GitStatus | null
   pr: PullRequest | null
   obsidianVault?: string
+  /** A chat (SPEC → Chats): its empty log asks what's on the user's mind, not what to do in a folder. */
+  chat?: boolean
   /** threadId of the running turn; undefined when idle. */
   runningThread: string | null | undefined
   /** The threads with a running turn: the session's, and its fork threads'. */
@@ -165,7 +167,7 @@ export function Conversation(props: Props): React.JSX.Element {
         className="log"
         scrollKey={`${open.session.id}:main`}
         items={items}
-        empty={<h2 className="new-hint">What should {agentName} do in {folderName(projectOf(session))}?</h2>}
+        empty={<h2 className="new-hint">{props.chat ? "What's on your mind?" : `What should ${agentName} do in ${folderName(projectOf(session))}?`}</h2>}
         renderAgent={renderAgent}
         version={version}
         reveal={props.reveal}

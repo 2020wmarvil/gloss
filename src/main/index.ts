@@ -907,7 +907,7 @@ function registerIpc(manager: SessionManager, settingsFile: SettingsFile): void 
     settingsFile.update({ project: { path, values: { versionControl: provider } } })
     return added(path)
   })
-  ipcMain.handle(IPC.projectsAgentSessions, async (_e, path: unknown, agentId: unknown) => {
+  ipcMain.handle(IPC.projectsAgentSessions, async (_e, path: unknown, agentId: unknown, signIn: unknown) => {
     const folder = folderArg(path, 'path')
     const id = str(agentId, 'agentId')
     // An agent that isn't installed (and isn't configured) has no sessions to list, not an error.
@@ -916,7 +916,7 @@ function registerIpc(manager: SessionManager, settingsFile: SettingsFile): void 
       const cli = await agentClis.check(id, configured)
       if (!cli.available && cli.executable === null && !configured.trim()) return []
     }
-    return manager.agentSessions(folder, id)
+    return manager.agentSessions(folder, id, signIn === true)
   })
   ipcMain.handle(IPC.projectsDelete, (_e, path: unknown) => manager.deleteProject(folderArg(path, 'path')))
   const projectsHome = (): string => projectsFolder(settingsFile.state().global.projectsFolder)

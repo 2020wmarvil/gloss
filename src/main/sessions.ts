@@ -34,7 +34,7 @@ import type {
   Worktree
 } from '../shared/types'
 import { canFork, canRewind, type RewindPoint } from '../shared/composer'
-import { CHAT_INSTRUCTIONS, CHATS_NAME, NO_SECOND_BRAIN } from '../shared/chats'
+import { CHAT_INSTRUCTIONS, CHATS_NAME, NEW_CHAT_TITLE, NO_SECOND_BRAIN } from '../shared/chats'
 import { AGENT_INSTRUCTIONS, FORK_NOTE, FORK_SUMMARY_LABEL, FORK_SUMMARY_PROMPT, forkWireText, pinAnchor, wireText, withForkSummary, withPins } from '../shared/wire'
 import {
   findingsBlocks,
@@ -312,6 +312,13 @@ const JOBS_SETTLE_MS = 1500
 /** How often to check the history of a session with quiet jobs. Listing took about 20 ms live. */
 const QUIET_JOB_POLL_MS = 3000
 
+/** A background request found the agent signed out, and didn't ask the user to sign in. */
+export class NotSignedInError extends Error {
+  constructor(agentName: string) {
+    super(`Not signed in to ${agentName}.`)
+  }
+}
+
 export class SignInCancelledError extends Error {
   constructor() {
     super('Sign-in was cancelled.')
@@ -508,6 +515,11 @@ export class SessionManager {
     return vault
   }
 
+  /** A session's title before it has one: "New chat" for a chat, else its folder's name. */
+  private untitled(cwd: string, project?: string): string {
+    return project && this.isChats(project) ? NEW_CHAT_TITLE : folderName(cwd)
+  }
+
   private refuseChats(path: string, what: string): void {
     if (this.isChats(path)) throw new Error(what)
   }
@@ -682,15 +694,17 @@ export class SessionManager {
 
   /**
    * Runs `op` against the agent's connection. If it fails with auth_required,
-   * asks the user to sign in and retries.
+   * asks the user to sign in and retries. Work the user didn't ask for (`signIn: false`)
+   * never asks: being signed out of an agent is fine until the user uses it.
    */
-  private async withAgent<T>(agentId: string, op: (conn: AgentConnection) => Promise<T>): Promise<T> {
+  private async withAgent<T>(agentId: string, op: (conn: AgentConnection) => Promise<T>, signIn = true): Promise<T> {
     for (;;) {
       const conn = await this.connection(agentId)
       try {
         return await op(conn)
       } catch (err) {
         if (!isAuthRequired(err) || conn.authMethods.length === 0) throw err
+        if (!signIn) throw new NotSignedInError(this.deps.getAgentConfig(agentId).name)
         const ok = await this.requestSignIn(agentId, conn)
         if (!ok) throw new SignInCancelledError()
       }
@@ -777,7 +791,7 @@ export class SessionManager {
     const id = randomUUID()
     const session: Session = {
       id, agentId, acpSessionId: `gloss-new:${id}`, cwd,
-      title: folderName(cwd), createdAt: this.now(),
+      title: this.untitled(cwd, project), createdAt: this.now(),
       ...(project ? { project } : {})
     }
     this.deps.store.insertSession(session)
@@ -804,7 +818,7 @@ export class SessionManager {
       agentId,
       acpSessionId: res.sessionId,
       cwd,
-      title: review?.title ?? folderName(cwd),
+      title: review?.title ?? this.untitled(cwd, project),
       // The agent would title a review after the first pass's prompt.
       ...(review
         ? { titleSet: true as const, review: { baseRef: review.baseRef, ...(review.headRef ? { headRef: review.headRef } : {}) }, draft: true as const }
@@ -1064,7 +1078,7 @@ export class SessionManager {
       agentId,
       acpSessionId,
       cwd,
-      title: title.trim() || folderName(cwd),
+      title: title.trim() || this.untitled(cwd, project),
       createdAt: Number.isFinite(listed) ? listed : this.now(),
       ...(project && !samePath(project, cwd) ? { project } : {})
     }
@@ -1797,7 +1811,7 @@ export class SessionManager {
    * The agent's sessions in `cwd` that Gloss has no record of (session/list, when
    * advertised). Gloss's own sessions there take the agent's title unless renamed in Gloss.
    */
-  async agentSessions(cwd: string, agentId: string): Promise<AgentSession[]> {
+  async agentSessions(cwd: string, agentId: string, signIn = false): Promise<AgentSession[]> {
     // Chats list the agent's sessions in the vault (SPEC → Chats), which has no worktrees.
     const chats = this.isChats(cwd)
     const folder = chats ? this.deps.chats?.vault() : cwd
@@ -1823,7 +1837,7 @@ export class SessionManager {
         if (deleted.has(s.sessionId) && conn.canDeleteSessions) void conn.deleteSession(s.sessionId).catch(() => {})
       }
       return sessions
-    })
+    }, signIn)
     const { store } = this.deps
     const mine = new Map(
       store
@@ -2640,8 +2654,9 @@ export class SessionManager {
     if (rt.branchToRename && !rt.renamingBranch) await this.renameBranch(sessionId, session.titleSet ? session.title : text)
     const seed = this.deps.store.rewindState(sessionId)?.context
     const wire = originalWire ?? `${seed?.text ?? ''}${this.wire(sessionId, text, threadId, attachments, fromThread, forkSummary)}`
-    // Only a session still named after its folder takes its title from the first message.
-    const retitle = this.deps.store.countUserMessages(sessionId) === 0 && session.title === folderName(session.cwd)
+    // Only a session still untitled (named after its folder, or a new chat) takes its title from the first message.
+    const retitle = this.deps.store.countUserMessages(sessionId) === 0 &&
+      (session.title === folderName(session.cwd) || session.title === this.untitled(session.cwd, session.project))
     const message: Message = {
       id: randomUUID(),
       sessionId,

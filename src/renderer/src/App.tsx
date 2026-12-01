@@ -169,9 +169,9 @@ export function App(): React.JSX.Element {
   const refreshProjects = useCallback(async () => setProjects(await window.gloss.projects.list()), [])
   const pendingDiscovery = useRef(new Set<string>())
 
-  /** Lists every agent's own sessions in the project. */
+  /** Lists every agent's own sessions in the project. Only `signIn` (the user's Retry) may ask the user to sign in. */
   const loadAgentSessions = useCallback(
-    async (path: string, only?: Set<string>) => {
+    async (path: string, only?: Set<string>, signIn = false) => {
       await Promise.all(
         agents.filter((a) => a.available !== false && (!only || only.has(a.id))).map(async (a) => {
           const key = agentSessionsKey(path, a.id)
@@ -179,7 +179,7 @@ export function App(): React.JSX.Element {
           pendingDiscovery.current.add(key)
           setAgentSessionErrors((all) => ({ ...all, [key]: null }))
           try {
-            const list = await window.gloss.projects.agentSessions(path, a.id)
+            const list = await window.gloss.projects.agentSessions(path, a.id, signIn)
             setAgentSessions((all) => ({ ...all, [key]: list }))
           } catch (err) {
             setAgentSessionErrors((all) => ({ ...all, [key]: errorText(err) }))
@@ -800,7 +800,7 @@ export function App(): React.JSX.Element {
             agentSessions={listedAgentSessions}
             order={settings?.global.sessionOrder ?? 'created'}
             agentSessionsErrors={agentSessionsErrors}
-            onRetryAgentSessions={(agentId) => { if (projectPath) void loadAgentSessions(projectPath, new Set([agentId])) }}
+            onRetryAgentSessions={(agentId) => { if (projectPath) void loadAgentSessions(projectPath, new Set([agentId]), true) }}
             importing={importing}
             creating={creating}
             note={sidebarNote}

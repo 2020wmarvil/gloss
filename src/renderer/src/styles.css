@@ -780,34 +780,24 @@ button.new-session-agents {
   color: var(--ink);
 }
 
-/* An agent whose sessions couldn't be listed: quiet, with the full message on hover. */
-.agent-unavailable {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  padding: 6px 10px;
-  font-size: var(--t-12);
-  color: var(--muted);
+/* An agent whose sessions couldn't be listed (often just signed out): a quiet icon in the agent menu, the message on hover, a click retries. */
+.menu .agent-retry {
+  flex: none;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  display: grid;
+  place-items: center;
+  color: var(--faint);
 }
 
-.agent-unavailable svg {
-  flex: none;
-  width: 14px;
-  height: 14px;
+.menu .agent-retry:hover {
   color: var(--warn);
 }
 
-.agent-unavailable span {
-  flex: 1;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.agent-unavailable .link-button {
-  flex: none;
-  color: var(--ink-2);
+.menu .agent-retry svg {
+  width: 14px;
+  height: 14px;
 }
 
 /* A message over the session list, dismissed with its ×. */

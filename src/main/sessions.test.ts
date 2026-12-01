@@ -250,6 +250,7 @@ function agentApp(state: FakeAgent): acp.AgentApp {
       return { outcome: 'injected' }
     })
     .onRequest(acp.methods.agent.session.list, (ctx) => {
+      if (!state.signedIn) throw acp.RequestError.authRequired()
       const saved = [...state.transcripts.keys()]
         .filter((id) => state.sessions.has(id) && !state.listed.some((s) => s.sessionId === id))
         .map((id): acp.SessionInfo => ({ sessionId: id, cwd: state.cwds.get(id) ?? '', updatedAt: state.updatedAt.get(id) }))
@@ -1807,6 +1808,20 @@ describe('SessionManager', () => {
     expect(manager.openSession(session.id).messages.filter((m) => m.role === 'user')).toHaveLength(1)
   })
 
+  it("lists the agent's sessions signed out without asking to sign in, unless retried", async () => {
+    state.authMethods = [{ id: 'oauth', name: 'Log in' }]
+    state.canList = true
+    state.signedIn = false
+    // Being signed out of an agent is fine: the background listing doesn't prompt.
+    await expect(manager.agentSessions('/w', 'fake')).rejects.toThrow('Not signed in to Fake Agent.')
+    expect(events.some((e) => e.type === 'authRequired')).toBe(false)
+    // The user's Retry does.
+    const listed = manager.agentSessions('/w', 'fake', true)
+    await vi.waitFor(() => expect(events.some((e) => e.type === 'authRequired')).toBe(true))
+    await expect(manager.signIn('fake', 'oauth')).resolves.toEqual({ ok: true })
+    await expect(listed).resolves.toEqual([])
+  })
+
   it('reports auth_required as an error when the agent offers no sign-in methods', async () => {
     const session = await manager.createSession('/w', 'fake')
     state.signedIn = false
@@ -2568,12 +2583,14 @@ describe('SessionManager', () => {
 
     it('starts a chat in the vault, listed under Chats, with the chat instructions', async () => {
       const chat = manager.startSession(ROOT, 'fake')
-      expect(chat).toMatchObject({ cwd: '/notes/brain', project: ROOT })
+      // Titled "New chat", not after the vault's folder, until the first message names it.
+      expect(chat).toMatchObject({ cwd: '/notes/brain', project: ROOT, title: 'New chat' })
       // The default vault may not exist yet.
       expect(prepared).toEqual(['/notes/brain'])
       await manager.send(chat.id, 'What did I decide about the move?', null)
       expect(state.cwds.get(store.getSession(chat.id)!.acpSessionId)).toBe('/notes/brain')
       expect(instructions(0)).toContain(CHAT_INSTRUCTIONS)
+      expect(store.getSession(chat.id)!.title).not.toBe('New chat')
       // The vault doesn't become a project of its own.
       expect(manager.listProjects().map((p) => p.path)).toEqual([ROOT])
     })
