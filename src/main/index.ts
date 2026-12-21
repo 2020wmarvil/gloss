@@ -1,8 +1,8 @@
 import { bindingFor, matchesBinding, isMac } from '../shared/commands'
 import { randomUUID } from 'node:crypto'
 import { mkdirSync, readFileSync, statSync } from 'node:fs'
-import { stat, writeFile } from 'node:fs/promises'
-import { isAbsolute, join } from 'node:path'
+import { readFile, stat, writeFile } from 'node:fs/promises'
+import { dirname, extname, isAbsolute, join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { app, BrowserWindow, clipboard, dialog, globalShortcut, ipcMain, Menu, nativeImage, nativeTheme, Notification, powerMonitor, powerSaveBlocker, screen, shell, type WebContents } from 'electron'
 import { IPC, type AppBadge, type GlossEvent, type MainAction, type OpenCodeStatus, type PaneState } from '../shared/ipc'
@@ -37,7 +37,7 @@ import { fetchCodexUsage } from './codex-usage'
 import { AgentClis, type CliKind } from './agentCli'
 import { autoUpdater } from 'electron-updater'
 import { Updates } from './updates'
-import { DEFAULT_CAPTURE_SHORTCUT, DEFAULT_EXTERNAL_EDITOR, projectSettings, SETTING_FIELDS, type GlobalSettings } from '../shared/settings'
+import { DEFAULT_CAPTURE_SHORTCUT, DEFAULT_EXTERNAL_EDITOR, AUDIO_EXTENSIONS, projectSettings, SETTING_FIELDS, type GlobalSettings } from '../shared/settings'
 import { obsidianUri } from '../shared/obsidian'
 import { chatsFolder, DEFAULT_SECOND_BRAIN } from '../shared/chats'
 import { previewMcpImport } from './mcp-import'
@@ -803,6 +803,15 @@ function isFolder(path: string): boolean {
   }
 }
 
+async function pickFile(title: string, filter: Electron.FileFilter, defaultPath?: string): Promise<string | null> {
+  const options: Electron.OpenDialogOptions = { title, defaultPath, filters: [filter], properties: ['openFile'] }
+  const result = mainWindow ? await dialog.showOpenDialog(mainWindow, options) : await dialog.showOpenDialog(options)
+  return result.canceled ? null : (result.filePaths[0] ?? null)
+}
+
+/** A chime longer than this is a song, not a chime; the built-in one plays instead. */
+const MAX_CHIME_BYTES = 10 * 1024 * 1024
+
 async function pickFolder(title?: string, defaultPath?: string): Promise<string | null> {
   const options: Electron.OpenDialogOptions = { title, defaultPath, properties: ['openDirectory', 'createDirectory'] }
   const result = mainWindow ? await dialog.showOpenDialog(mainWindow, options) : await dialog.showOpenDialog(options)
@@ -1259,6 +1268,25 @@ function registerIpc(manager: SessionManager, settingsFile: SettingsFile): void 
       : app.getPath('documents')
     const dir = await pickFolder(field.label, start)
     return dir ? settingsFile.update({ global: { [field.key]: dir } }) : null
+  })
+  ipcMain.handle(IPC.settingsPickFile, async (_e, key: unknown) => {
+    const field = SETTING_FIELDS.find((f) => f.scope === 'global' && f.file && f.key === key)
+    if (!field?.file) throw new Error('Not a file setting.')
+    const global = settingsFile.state().global as unknown as Record<string, unknown>
+    const current = typeof global[field.key] === 'string' ? (global[field.key] as string).trim() : ''
+    const file = await pickFile(field.label, { name: field.file.name, extensions: [...field.file.extensions] }, current ? dirname(current) : app.getPath('music'))
+    return file ? settingsFile.update({ global: { [field.key]: file } }) : null
+  })
+  // Read here, not by URL, so the renderer's content security policy needn't allow local files.
+  ipcMain.handle(IPC.settingsChimeSound, async () => {
+    const path = settingsFile.state().global.chimeSound?.trim()
+    if (!path || !(AUDIO_EXTENSIONS as readonly string[]).includes(extname(path).slice(1).toLowerCase())) return null
+    try {
+      if ((await stat(path)).size > MAX_CHIME_BYTES) return null
+      return new Uint8Array(await readFile(path))
+    } catch {
+      return null
+    }
   })
 }
 

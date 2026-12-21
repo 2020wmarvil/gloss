@@ -6,6 +6,7 @@ import { useEffect, useState } from 'react'
 import type { SettingsPatch, SettingsState, UpdateState } from '@shared/ipc'
 import type { Project } from '@shared/types'
 import { folderName, sameFolder } from '@shared/paths'
+import { playChime } from './chime'
 import { SETTING_FIELDS, projectSettings, type ProjectSettings, type GlobalSettings, type SettingField } from '@shared/settings'
 import { errorText } from './errors'
 import { McpSettings } from './McpSettings'
@@ -16,7 +17,7 @@ import { EditorSetting } from './EditorSetting'
 import { ShortcutSetting } from './ShortcutSetting'
 import { PhoneSettings } from './PhoneSettings'
 import { UpdateSettings } from './UpdateSettings'
-import { ExternalLink, Folder, FolderOpen, Keyboard, Palette, Server, SlidersVertical, Smartphone, Terminal } from 'lucide-react'
+import { ExternalLink, Folder, FolderOpen, Keyboard, Music, Palette, Play, Server, SlidersVertical, Smartphone, Terminal } from 'lucide-react'
 
 export type SettingsSection = 'general' | 'appearance' | 'mcp' | 'agents' | 'phone' | 'project' | 'shortcuts'
 
@@ -297,21 +298,27 @@ function TextSetting(props: { id: string; field: SettingField; value: string; on
   )
 }
 
-/** A folder setting: the native folder picker, and Default to clear it. */
+/** A folder or file setting: the native picker, and Default to clear it. */
 function FolderSetting(props: { id: string; field: SettingField; value: string; onChange(value: string): void }): React.JSX.Element {
   const { id, field, value } = props
   const [error, setError] = useState<string | null>(null)
   const pick = (): void => {
     setError(null)
-    window.gloss.settings.pickFolder(field.key).catch((err: unknown) => setError(errorText(err)))
+    const settings = window.gloss.settings
+    ;(field.file ? settings.pickFile(field.key) : settings.pickFolder(field.key)).catch((err: unknown) => setError(errorText(err)))
   }
   return (
     <div className="folder-setting">
       <div className="folder-setting-row">
         <button id={id} type="button" className="folder-setting-pick" aria-describedby={`${id}-description`} title={value || field.placeholder} onClick={pick}>
-          <FolderOpen aria-hidden />
+          {field.file ? <Music aria-hidden /> : <FolderOpen aria-hidden />}
           <span className={value ? 'folder-setting-path' : 'folder-setting-path muted'}>{value || field.placeholder}</span>
         </button>
+        {field.key === 'chimeSound' && (
+          <button type="button" className="ghost" title="Play the chime" aria-label="Play the chime" onClick={() => playChime(value)}>
+            <Play aria-hidden />
+          </button>
+        )}
         {value && <button type="button" className="ghost" title={`Use ${field.placeholder ?? 'the default'}`} onClick={() => props.onChange('')}>Default</button>}
       </div>
       {error && <p role="alert" className="dialog-error">{error}</p>}
@@ -336,7 +343,7 @@ function Field(props: { field: SettingField; value: unknown; onChange(value: unk
         <EditorSetting id={id} value={typeof value === 'string' ? value : ''} onChange={props.onChange} />
       ) : field.type === 'shortcut' ? (
         <ShortcutSetting id={id} value={typeof value === 'string' ? value : ''} onChange={props.onChange} />
-      ) : field.folder ? (
+      ) : field.folder || field.file ? (
         <FolderSetting id={id} field={field} value={typeof value === 'string' ? value : ''} onChange={props.onChange} />
       ) : field.type === 'string' ? (
         <TextSetting id={id} field={field} value={typeof value === 'string' ? value : ''} onChange={props.onChange} />

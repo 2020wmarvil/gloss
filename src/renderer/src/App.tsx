@@ -159,6 +159,8 @@ export function App(): React.JSX.Element {
   /** Settings' turnEndSound, for the event handler. */
   const chimeOn = useRef(true)
   chimeOn.current = settings?.global.turnEndSound ?? true
+  const chimeSound = useRef<string | undefined>(undefined)
+  chimeSound.current = settings?.global.chimeSound
   /** The review whose opening collapsed the sidebar, for `Ctrl+Shift+D` to bring it back. */
   const reviewHidSidebar = useRef<string | null>(null)
   /** Views visited, and the current one; `moving` while back or forward restores one. */
@@ -276,7 +278,7 @@ export function App(): React.JSX.Element {
         if (!event.continues && !event.jobsRunning && event.stopReason !== 'cancelled' && !watched) {
           const outcome = event.error ? 'failed' : 'completed'
           setUnseen((u) => ({ ...u, [shownId]: outcome }))
-          if (chimeOn.current) playChime()
+          if (chimeOn.current) playChime(chimeSound.current)
         }
         break
       }

@@ -149,7 +149,9 @@ export function makeApi(t: ApiTransport): GlossApi {
       get: () => invoke(IPC.settingsGet),
       update: (patch) => invoke(IPC.settingsUpdate, patch),
       openFile: () => invoke(IPC.settingsOpenFile),
-      pickFolder: (key) => invoke(IPC.settingsPickFolder, key)
+      pickFolder: (key) => invoke(IPC.settingsPickFolder, key),
+      pickFile: (key) => invoke(IPC.settingsPickFile, key),
+      chimeSound: () => invoke(IPC.settingsChimeSound)
     },
     windows: {
       popOut: (sessionId, state) => invoke(IPC.windowsPopOut, sessionId, state),
