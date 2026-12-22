@@ -17,12 +17,21 @@ import { EditorSetting } from './EditorSetting'
 import { ShortcutSetting } from './ShortcutSetting'
 import { PhoneSettings } from './PhoneSettings'
 import { UpdateSettings } from './UpdateSettings'
-import { ExternalLink, Folder, FolderOpen, Keyboard, Music, Palette, Play, Server, SlidersVertical, Smartphone, Terminal } from 'lucide-react'
+import { ExternalLink, Folder, FolderOpen, Keyboard, Play, Server, SlidersVertical, Smartphone, Terminal } from 'lucide-react'
 
-export type SettingsSection = 'general' | 'appearance' | 'mcp' | 'agents' | 'phone' | 'project' | 'shortcuts'
+export type SettingsSection = 'general' | 'mcp' | 'agents' | 'phone' | 'project' | 'shortcuts'
 
-/** Fields shown in Appearance; the other visible global fields are General. */
-const APPEARANCE = new Set(['theme'])
+/**
+ * General's settings by group, in order, after the Gloss card (version and updates).
+ * A visible setting in none of them lands in an untitled card after the groups.
+ */
+const GENERAL_GROUPS: readonly { title: string; keys: readonly string[] }[] = [
+  { title: 'System', keys: ['closeToTray', 'startAtLogin', 'keepAwake'] },
+  { title: 'Sessions', keys: ['permissionMode', 'sessionOrder', 'reviewWindow', 'autoContinueAtUsageLimit'] },
+  { title: 'Files and folders', keys: ['externalEditor', 'projectsFolder', 'secondBrain'] },
+  { title: 'Appearance', keys: ['theme'] },
+  { title: 'Sound', keys: ['turnEndSound', 'chimeSound', 'chimeVolume'] }
+]
 /** Enum fields shown as a segmented control rather than a dropdown. */
 const SEGMENTED = new Set(['theme'])
 
@@ -85,8 +94,8 @@ export function SettingsScreen({ state, updates, projectPath, projects, onUpdate
     if (settingsProjectPath && versionControl === 'perforce') void window.gloss.git.status(settingsProjectPath).then((status) => { if (active) setWorkspaceDetails(status ? `${status.branch}\n${status.tooltip ?? ''}` : null) }).catch((error: unknown) => { if (active) setWorkspaceDetails(errorText(error)) })
     return () => { active = false }
   }, [settingsProjectPath, versionControl])
-  const globalFields = (appearance: boolean): React.JSX.Element[] =>
-    SETTING_FIELDS.filter((f) => f.scope === 'global' && !f.hidden && APPEARANCE.has(f.key) === appearance).map((f) => (
+  const globalFields = (keys?: readonly string[]): React.JSX.Element[] =>
+    SETTING_FIELDS.filter((f) => f.scope === 'global' && !f.hidden && (!keys || keys.includes(f.key))).map((f) => (
       <Field
         key={f.key}
         field={f}
@@ -108,7 +117,6 @@ export function SettingsScreen({ state, updates, projectPath, projects, onUpdate
       <nav className="settings-nav" aria-label="Settings sections">
         <h1>Settings</h1>
         {nav('general', <SlidersVertical />, 'General')}
-        {nav('appearance', <Palette />, 'Appearance')}
         {nav('shortcuts', <Keyboard />, 'Keyboard shortcuts')}
         {nav('mcp', <Server />, 'MCP servers')}
         {nav('agents', <Terminal />, 'Agents')}
@@ -148,13 +156,17 @@ export function SettingsScreen({ state, updates, projectPath, projects, onUpdate
             <h2 id="settings-general">General</h2>
             {updates && <UpdateSettings state={updates} automatic={state.global.autoUpdate !== false}
               onAutomatic={(autoUpdate) => void update({ global: { autoUpdate } })} />}
-            <div className="settings-card">{globalFields(false)}</div>
-          </section>
-        )}
-        {section === 'appearance' && (
-          <section aria-labelledby="settings-appearance">
-            <h2 id="settings-appearance">Appearance</h2>
-            <div className="settings-card">{globalFields(true)}</div>
+            {GENERAL_GROUPS.map((g) => (
+              <section key={g.title} aria-label={g.title}>
+                <h3 className="settings-group-title">{g.title}</h3>
+                <div className="settings-card">{globalFields(g.keys)}</div>
+              </section>
+            ))}
+            {(() => {
+              const grouped = new Set(GENERAL_GROUPS.flatMap((g) => g.keys))
+              const rest = globalFields().filter((el) => !grouped.has(String(el.key)))
+              return rest.length > 0 && <div className="settings-card">{rest}</div>
+            })()}
           </section>
         )}
         {section === 'mcp' && (
@@ -298,27 +310,80 @@ function TextSetting(props: { id: string; field: SettingField; value: string; on
   )
 }
 
-/** A folder or file setting: the native picker, and Default to clear it. */
+/** A 0 to 100 slider. Saves when let go (not on every step), and previews the chime there. */
+function PercentSetting(props: { id: string; field: SettingField; value: number; onChange(value: number): void }): React.JSX.Element {
+  const { id, field } = props
+  const [draft, setDraft] = useState(props.value)
+  useEffect(() => setDraft(props.value), [props.value])
+  const commit = (): void => {
+    if (draft === props.value) return
+    props.onChange(draft)
+    if (field.key === 'chimeVolume') void window.gloss.settings.get().then((s) => playChime(s.global.chimeSound, draft))
+  }
+  return (
+    <div className="percent-setting">
+      <input id={id} type="range" min={0} max={100} step={5} value={draft} aria-describedby={`${id}-description`}
+        style={{ '--fill': `${draft}%` } as React.CSSProperties}
+        onChange={(e) => setDraft(Number(e.target.value))} onPointerUp={commit} onKeyUp={commit} onBlur={commit} />
+      <output htmlFor={id}>{draft}%</output>
+    </div>
+  )
+}
+
+/** Picks "Choose a file…" in a file setting's dropdown; never a saved value. */
+const CHOOSE_FILE = ' choose'
+
+/**
+ * A file setting: a dropdown of the default, the chosen file (by name; the full path in its
+ * tooltip) and Choose a file…, which opens the native picker. The chime gets a play button.
+ */
+function FileSetting(props: { id: string; field: SettingField; value: string; onChange(value: string): void }): React.JSX.Element {
+  const { id, field, value } = props
+  const [error, setError] = useState<string | null>(null)
+  const onChange = (next: string): void => {
+    setError(null)
+    if (next !== CHOOSE_FILE) return props.onChange(next)
+    window.gloss.settings.pickFile(field.key).catch((err: unknown) => setError(errorText(err)))
+  }
+  const options = [
+    { value: '', label: field.placeholder ?? 'Default' },
+    ...(value ? [{ value, label: fileName(value) }] : []),
+    { value: CHOOSE_FILE, label: 'Choose a file…' }
+  ]
+  return (
+    <div className="file-setting">
+      <div className="file-setting-row" title={value || undefined}>
+        {field.key === 'chimeSound' && (
+          <button type="button" className="icon-button" title="Play the chime" aria-label="Play the chime" onClick={() => void window.gloss.settings.get().then((s) => playChime(value, s.global.chimeVolume ?? 100))}>
+            <Play aria-hidden />
+          </button>
+        )}
+        <Select id={id} ariaLabel={field.label} ariaDescribedBy={`${id}-description`} value={value} options={options} onChange={onChange} />
+      </div>
+      {error && <p role="alert" className="dialog-error">{error}</p>}
+    </div>
+  )
+}
+
+function fileName(path: string): string {
+  return path.split(/[\\/]/).pop() || path
+}
+
+/** A folder setting: the native folder picker, and Default to clear it. */
 function FolderSetting(props: { id: string; field: SettingField; value: string; onChange(value: string): void }): React.JSX.Element {
   const { id, field, value } = props
   const [error, setError] = useState<string | null>(null)
   const pick = (): void => {
     setError(null)
-    const settings = window.gloss.settings
-    ;(field.file ? settings.pickFile(field.key) : settings.pickFolder(field.key)).catch((err: unknown) => setError(errorText(err)))
+    window.gloss.settings.pickFolder(field.key).catch((err: unknown) => setError(errorText(err)))
   }
   return (
     <div className="folder-setting">
       <div className="folder-setting-row">
         <button id={id} type="button" className="folder-setting-pick" aria-describedby={`${id}-description`} title={value || field.placeholder} onClick={pick}>
-          {field.file ? <Music aria-hidden /> : <FolderOpen aria-hidden />}
+          <FolderOpen aria-hidden />
           <span className={value ? 'folder-setting-path' : 'folder-setting-path muted'}>{value || field.placeholder}</span>
         </button>
-        {field.key === 'chimeSound' && (
-          <button type="button" className="ghost" title="Play the chime" aria-label="Play the chime" onClick={() => playChime(value)}>
-            <Play aria-hidden />
-          </button>
-        )}
         {value && <button type="button" className="ghost" title={`Use ${field.placeholder ?? 'the default'}`} onClick={() => props.onChange('')}>Default</button>}
       </div>
       {error && <p role="alert" className="dialog-error">{error}</p>}
@@ -343,7 +408,11 @@ function Field(props: { field: SettingField; value: unknown; onChange(value: unk
         <EditorSetting id={id} value={typeof value === 'string' ? value : ''} onChange={props.onChange} />
       ) : field.type === 'shortcut' ? (
         <ShortcutSetting id={id} value={typeof value === 'string' ? value : ''} onChange={props.onChange} />
-      ) : field.folder || field.file ? (
+      ) : field.type === 'percent' ? (
+        <PercentSetting id={id} field={field} value={typeof value === 'number' ? value : 100} onChange={props.onChange} />
+      ) : field.file ? (
+        <FileSetting id={id} field={field} value={typeof value === 'string' ? value : ''} onChange={props.onChange} />
+      ) : field.folder ? (
         <FolderSetting id={id} field={field} value={typeof value === 'string' ? value : ''} onChange={props.onChange} />
       ) : field.type === 'string' ? (
         <TextSetting id={id} field={field} value={typeof value === 'string' ? value : ''} onChange={props.onChange} />

@@ -62,6 +62,8 @@ export type GlobalSettings = {
   turnEndSound: boolean
   /** An audio file the chime plays instead of the built-in one; empty or omitted for the built-in chime. */
   chimeSound?: string
+  /** How loud the chime plays, 0 to 100; omitted means 100. */
+  chimeVolume?: number
   /** The permission mode new sessions start in. */
   permissionMode: PermissionModeSetting
   /** The command that opens a file in the user's editor (`{file}`, `{line}`); empty for the system's default app. */
@@ -112,7 +114,7 @@ export type ProjectSettings = {
 export type SettingField = {
   key: string
   scope: 'global' | 'project'
-  type: 'boolean' | 'enum' | 'string' | 'mcp' | 'profiles' | 'agent' | 'shortcut' | 'port' | 'bindings'
+  type: 'boolean' | 'enum' | 'string' | 'mcp' | 'profiles' | 'agent' | 'shortcut' | 'port' | 'bindings' | 'percent'
   label: string
   description: string
   /** For enum fields: the allowed values and how the screen labels them. */
@@ -238,6 +240,10 @@ export const SETTING_FIELDS: readonly SettingField[] = [
     key: 'chimeSound', scope: 'global', type: 'string', label: 'Chime sound',
     description: 'An audio file to play instead of the built-in chime.',
     placeholder: 'Built-in chime', file: { name: 'Audio', extensions: AUDIO_EXTENSIONS }
+  },
+  {
+    key: 'chimeVolume', scope: 'global', type: 'percent', label: 'Chime volume',
+    description: 'How loud the chime plays. Let go of the slider to hear it.'
   },
   {
     key: 'defaultAgent',
