@@ -1,5 +1,5 @@
 // The sound a finished turn makes (SPEC → Notifications): two soft sine notes, synthesized
-// so no audio file ships with the app, or the user's own sound file (the Chime sound setting).
+// so no audio file ships with the app, or a sound the user imported (the Chime sound setting).
 
 let context: AudioContext | null = null
 /** The decoded custom sound, keyed by its path; null when it can't be read or decoded. */
@@ -16,7 +16,7 @@ function loadCustom(ctx: AudioContext, path: string): Promise<AudioBuffer | null
 }
 
 /**
- * Plays the chime: `sound` (an audio file's path) if set and playable, else the built-in one,
+ * Plays the chime: `sound` (an imported sound's file name) if set and playable, else the built-in one,
  * at `volume` (0 to 100, default 100). Does nothing where Web Audio is missing (tests).
  */
 export function playChime(sound?: string, volume = 100): void {
@@ -35,6 +35,11 @@ export function playChime(sound?: string, volume = 100): void {
     source.connect(out)
     source.start()
   })
+}
+
+/** Drops the decoded sound, so the next chime reads the file again (a new import may reuse a name). */
+export function forgetChime(): void {
+  custom = null
 }
 
 function playBuiltIn(ctx: AudioContext, out: AudioNode): void {
