@@ -68,6 +68,8 @@ function checkValue(field: SettingField, value: unknown): string | null {
     case 'mcp': return mcpError(value)
     case 'boolean':
       return typeof value === 'boolean' ? null : `expected true or false, got ${JSON.stringify(value)}`
+    case 'percent':
+      return typeof value === 'number' && value >= 0 && value <= 100 ? null : `expected a number from 0 to 100, got ${JSON.stringify(value)}`
     case 'port':
       return Number.isInteger(value) && (value as number) >= 1024 && (value as number) <= 65535 ? null : `expected a port from 1024 to 65535, got ${JSON.stringify(value)}`
     case 'string':
@@ -146,7 +148,7 @@ export function settingsSchema(defaults: GlobalSettings): object {
       fields(scope).map((f) => [
         f.key,
         {
-          ...(f.type === 'bindings' ? { type: 'object', additionalProperties: false, properties: Object.fromEntries(COMMANDS.filter(c => c.editable).map(c => [c.id, { type: 'string', description: c.label }])) } : f.type === 'mcp' ? mcpSchema : f.type === 'profiles' ? profileSchema : f.type === 'agent' ? { type: 'string', pattern: '^(claude|codex|opencode|custom:[a-z0-9][a-z0-9-]{0,63})$' } : f.type === 'port' ? { type: 'integer', minimum: 1024, maximum: 65535 } : { type: f.type === 'enum' || f.type === 'shortcut' ? 'string' : f.type }),
+          ...(f.type === 'bindings' ? { type: 'object', additionalProperties: false, properties: Object.fromEntries(COMMANDS.filter(c => c.editable).map(c => [c.id, { type: 'string', description: c.label }])) } : f.type === 'mcp' ? mcpSchema : f.type === 'profiles' ? profileSchema : f.type === 'agent' ? { type: 'string', pattern: '^(claude|codex|opencode|custom:[a-z0-9][a-z0-9-]{0,63})$' } : f.type === 'port' ? { type: 'integer', minimum: 1024, maximum: 65535 } : f.type === 'percent' ? { type: 'number', minimum: 0, maximum: 100 } : { type: f.type === 'enum' || f.type === 'shortcut' ? 'string' : f.type }),
           ...(f.options && f.type !== 'agent' ? { enum: f.options.map((o) => o.value) } : {}),
           description: f.description,
           default: defaultsFor?.[f.key]

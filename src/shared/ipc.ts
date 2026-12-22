@@ -468,6 +468,10 @@ export type GlossApi = {
     openFile(): Promise<string | null>
     /** Native folder picker for a folder setting (`folder` fields); saves the choice. Resolves to null if cancelled. */
     pickFolder(key: string): Promise<SettingsState | null>
+    /** Native file picker for a file setting (`file` fields); saves the choice. Resolves to null if cancelled. */
+    pickFile(key: string): Promise<SettingsState | null>
+    /** The chime sound file's bytes, or null for the built-in chime (none set, missing or too large). */
+    chimeSound(): Promise<Uint8Array | null>
   }
   capture: {
     /**
@@ -612,6 +616,8 @@ export const IPC = {
   settingsUpdate: 'gloss:settings:update',
   settingsOpenFile: 'gloss:settings:openFile',
   settingsPickFolder: 'gloss:settings:pickFolder',
+  settingsPickFile: 'gloss:settings:pickFile',
+  settingsChimeSound: 'gloss:settings:chimeSound',
   captureStart: 'gloss:capture:start',
   captureShortcutStatus: 'gloss:capture:shortcutStatus',
   capturePauseShortcut: 'gloss:capture:pauseShortcut',

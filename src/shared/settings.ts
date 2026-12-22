@@ -60,6 +60,10 @@ export type GlobalSettings = {
   sessionOrder: SessionOrder
   /** Play a sound when a turn finishes in a session that isn't in front of the user. */
   turnEndSound: boolean
+  /** An audio file the chime plays instead of the built-in one; empty or omitted for the built-in chime. */
+  chimeSound?: string
+  /** How loud the chime plays, 0 to 100; omitted means 100. */
+  chimeVolume?: number
   /** The permission mode new sessions start in. */
   permissionMode: PermissionModeSetting
   /** The command that opens a file in the user's editor (`{file}`, `{line}`); empty for the system's default app. */
@@ -110,7 +114,7 @@ export type ProjectSettings = {
 export type SettingField = {
   key: string
   scope: 'global' | 'project'
-  type: 'boolean' | 'enum' | 'string' | 'mcp' | 'profiles' | 'agent' | 'shortcut' | 'port' | 'bindings'
+  type: 'boolean' | 'enum' | 'string' | 'mcp' | 'profiles' | 'agent' | 'shortcut' | 'port' | 'bindings' | 'percent'
   label: string
   description: string
   /** For enum fields: the allowed values and how the screen labels them. */
@@ -122,7 +126,12 @@ export type SettingField = {
   hidden?: boolean
   /** For global string fields: a folder, chosen with the native folder picker. */
   folder?: boolean
+  /** For global string fields: a file with one of these extensions, chosen with the native file picker. */
+  file?: { name: string; extensions: readonly string[] }
 }
+
+/** The audio formats Chromium decodes, for the chime sound picker. */
+export const AUDIO_EXTENSIONS = ['mp3', 'wav', 'ogg', 'oga', 'opus', 'm4a', 'aac', 'flac', 'webm'] as const
 
 export const SETTING_FIELDS: readonly SettingField[] = [
   { key: 'versionControl', scope: 'project', type: 'enum', label: 'Version control', description: 'Used for new reviews and project controls. Existing reviews keep their provider.', options: [{ value: 'git', label: 'Git' }, { value: 'perforce', label: 'Perforce' }] },
@@ -226,6 +235,15 @@ export const SETTING_FIELDS: readonly SettingField[] = [
     type: 'boolean',
     label: 'Sound when a turn finishes',
     description: 'Chime for background completions and failures.'
+  },
+  {
+    key: 'chimeSound', scope: 'global', type: 'string', label: 'Chime sound',
+    description: 'An audio file to play instead of the built-in chime.',
+    placeholder: 'Built-in chime', file: { name: 'Audio', extensions: AUDIO_EXTENSIONS }
+  },
+  {
+    key: 'chimeVolume', scope: 'global', type: 'percent', label: 'Chime volume',
+    description: 'How loud the chime plays. Let go of the slider to hear it.'
   },
   {
     key: 'defaultAgent',
