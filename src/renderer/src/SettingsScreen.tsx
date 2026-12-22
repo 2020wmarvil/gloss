@@ -6,7 +6,7 @@ import { useEffect, useState } from 'react'
 import type { SettingsPatch, SettingsState, UpdateState } from '@shared/ipc'
 import type { Project } from '@shared/types'
 import { folderName, sameFolder } from '@shared/paths'
-import { playChime } from './chime'
+import { forgetChime, playChime } from './chime'
 import { SETTING_FIELDS, projectSettings, type ProjectSettings, type GlobalSettings, type SettingField } from '@shared/settings'
 import { errorText } from './errors'
 import { McpSettings } from './McpSettings'
@@ -330,43 +330,56 @@ function PercentSetting(props: { id: string; field: SettingField; value: number;
   )
 }
 
-/** Picks "Choose a file…" in a file setting's dropdown; never a saved value. */
-const CHOOSE_FILE = ' choose'
+/** The chime dropdown's actions; NUL-prefixed, so never a sound's file name. */
+const IMPORT_CHIME = '\u0000import'
+const OPEN_CHIMES = '\u0000folder'
 
 /**
- * A file setting: a dropdown of the default, the chosen file (by name; the full path in its
- * tooltip) and Choose a file…, which opens the native picker. The chime gets a play button.
+ * Chime sound: a dropdown of the built-in chime, the imported sounds (copies in Gloss's chimes
+ * folder), Import a sound… and Open sounds folder, beside a play button. The list refreshes when
+ * the window regains focus, so sounds renamed or deleted in the folder show up.
  */
-function FileSetting(props: { id: string; field: SettingField; value: string; onChange(value: string): void }): React.JSX.Element {
+function ChimeSetting(props: { id: string; field: SettingField; value: string; onChange(value: string): void }): React.JSX.Element {
   const { id, field, value } = props
+  const [sounds, setSounds] = useState<string[]>([])
   const [error, setError] = useState<string | null>(null)
+  useEffect(() => {
+    let active = true
+    // Optional: test doubles of window.gloss often leave it out.
+    const refresh = (): void => void window.gloss?.settings.chimes?.().then((list) => { if (active) setSounds(list) }).catch(() => {})
+    refresh()
+    window.addEventListener('focus', refresh)
+    return () => { active = false; window.removeEventListener('focus', refresh) }
+  }, [value])
   const onChange = (next: string): void => {
     setError(null)
-    if (next !== CHOOSE_FILE) return props.onChange(next)
-    window.gloss.settings.pickFile(field.key).catch((err: unknown) => setError(errorText(err)))
+    if (next === OPEN_CHIMES) {
+      window.gloss.settings.openChimes().then((err) => setError(err)).catch((err: unknown) => setError(errorText(err)))
+    } else if (next === IMPORT_CHIME) {
+      window.gloss.settings.importChime().then((state) => { if (state) forgetChime() }).catch((err: unknown) => setError(errorText(err)))
+    } else {
+      props.onChange(next)
+    }
   }
+  const missing = value !== '' && !sounds.includes(value)
   const options = [
-    { value: '', label: field.placeholder ?? 'Default' },
-    ...(value ? [{ value, label: fileName(value) }] : []),
-    { value: CHOOSE_FILE, label: 'Choose a file…' }
+    { value: '', label: field.placeholder ?? 'Built-in chime' },
+    ...sounds.map((name) => ({ value: name, label: name })),
+    ...(missing ? [{ value, label: `${value} (missing)` }] : []),
+    { value: IMPORT_CHIME, label: 'Import a sound…' },
+    { value: OPEN_CHIMES, label: 'Open sounds folder' }
   ]
   return (
     <div className="file-setting">
-      <div className="file-setting-row" title={value || undefined}>
-        {field.key === 'chimeSound' && (
-          <button type="button" className="icon-button" title="Play the chime" aria-label="Play the chime" onClick={() => void window.gloss.settings.get().then((s) => playChime(value, s.global.chimeVolume ?? 100))}>
-            <Play aria-hidden />
-          </button>
-        )}
+      <div className="file-setting-row">
+        <button type="button" className="icon-button" title="Play the chime" aria-label="Play the chime" onClick={() => void window.gloss.settings.get().then((s) => playChime(value, s.global.chimeVolume ?? 100))}>
+          <Play aria-hidden />
+        </button>
         <Select id={id} ariaLabel={field.label} ariaDescribedBy={`${id}-description`} value={value} options={options} onChange={onChange} />
       </div>
       {error && <p role="alert" className="dialog-error">{error}</p>}
     </div>
   )
-}
-
-function fileName(path: string): string {
-  return path.split(/[\\/]/).pop() || path
 }
 
 /** A folder setting: the native folder picker, and Default to clear it. */
@@ -411,7 +424,7 @@ function Field(props: { field: SettingField; value: unknown; onChange(value: unk
       ) : field.type === 'percent' ? (
         <PercentSetting id={id} field={field} value={typeof value === 'number' ? value : 100} onChange={props.onChange} />
       ) : field.file ? (
-        <FileSetting id={id} field={field} value={typeof value === 'string' ? value : ''} onChange={props.onChange} />
+        <ChimeSetting id={id} field={field} value={typeof value === 'string' ? value : ''} onChange={props.onChange} />
       ) : field.folder ? (
         <FolderSetting id={id} field={field} value={typeof value === 'string' ? value : ''} onChange={props.onChange} />
       ) : field.type === 'string' ? (

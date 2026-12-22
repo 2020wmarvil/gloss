@@ -1,8 +1,8 @@
 import { bindingFor, matchesBinding, isMac } from '../shared/commands'
 import { randomUUID } from 'node:crypto'
 import { mkdirSync, readFileSync, statSync } from 'node:fs'
-import { readFile, stat, writeFile } from 'node:fs/promises'
-import { dirname, extname, isAbsolute, join } from 'node:path'
+import { mkdir, stat, writeFile } from 'node:fs/promises'
+import { isAbsolute, join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { app, BrowserWindow, clipboard, dialog, globalShortcut, ipcMain, Menu, nativeImage, nativeTheme, Notification, powerMonitor, powerSaveBlocker, screen, shell, type WebContents } from 'electron'
 import { IPC, type AppBadge, type GlossEvent, type MainAction, type OpenCodeStatus, type PaneState } from '../shared/ipc'
@@ -21,6 +21,7 @@ import { createProject, initProject, projectsFolder } from './newProject'
 import { SessionManager } from './sessions'
 import { BADGE_LABEL, BADGE_SIZE, badgePixels } from './badge'
 import { patchArg, SettingsFile } from './settings'
+import { importChime, listChimes, readChime } from './chimes'
 import { editorArgs, launchEditor } from './openFile'
 import { fileLink, isHtmlFile, isMediaFile } from '../shared/fileLink'
 import { readMarkdownImage } from './markdownImage'
@@ -809,8 +810,25 @@ async function pickFile(title: string, filter: Electron.FileFilter, defaultPath?
   return result.canceled ? null : (result.filePaths[0] ?? null)
 }
 
-/** A chime longer than this is a song, not a chime; the built-in one plays instead. */
-const MAX_CHIME_BYTES = 10 * 1024 * 1024
+/** Where imported chime sounds live (SPEC → Notifications). */
+function chimesDir(): string {
+  return join(app.getPath('userData'), 'chimes')
+}
+
+/**
+ * Before imports, Chime sound held a file's full path. Copies that file in and stores its
+ * name instead; a path whose file is gone is cleared, so the built-in chime plays.
+ */
+async function importLegacyChime(settingsFile: SettingsFile): Promise<void> {
+  const path = settingsFile.state().global.chimeSound?.trim()
+  if (!path || !isAbsolute(path)) return
+  const name = await importChime(chimesDir(), path).catch(() => '')
+  try {
+    settingsFile.update({ global: { chimeSound: name } })
+  } catch {
+    // settings.json isn't valid JSON right now; the legacy path just plays the built-in chime.
+  }
+}
 
 async function pickFolder(title?: string, defaultPath?: string): Promise<string | null> {
   const options: Electron.OpenDialogOptions = { title, defaultPath, properties: ['openDirectory', 'createDirectory'] }
@@ -1269,25 +1287,21 @@ function registerIpc(manager: SessionManager, settingsFile: SettingsFile): void 
     const dir = await pickFolder(field.label, start)
     return dir ? settingsFile.update({ global: { [field.key]: dir } }) : null
   })
-  ipcMain.handle(IPC.settingsPickFile, async (_e, key: unknown) => {
-    const field = SETTING_FIELDS.find((f) => f.scope === 'global' && f.file && f.key === key)
-    if (!field?.file) throw new Error('Not a file setting.')
-    const global = settingsFile.state().global as unknown as Record<string, unknown>
-    const current = typeof global[field.key] === 'string' ? (global[field.key] as string).trim() : ''
-    const file = await pickFile(field.label, { name: field.file.name, extensions: [...field.file.extensions] }, current ? dirname(current) : app.getPath('music'))
-    return file ? settingsFile.update({ global: { [field.key]: file } }) : null
+  ipcMain.handle(IPC.settingsChimes, () => listChimes(chimesDir()))
+  // Copies the chosen file in and selects it, so the chime doesn't depend on the original staying put.
+  ipcMain.handle(IPC.settingsImportChime, async () => {
+    const file = await pickFile('Import a chime sound', { name: 'Audio', extensions: [...AUDIO_EXTENSIONS] }, app.getPath('music'))
+    if (!file) return null
+    const name = await importChime(chimesDir(), file)
+    return settingsFile.update({ global: { chimeSound: name } })
+  })
+  ipcMain.handle(IPC.settingsOpenChimes, async () => {
+    await mkdir(chimesDir(), { recursive: true })
+    const error = await shell.openPath(chimesDir())
+    return error === '' ? null : error
   })
   // Read here, not by URL, so the renderer's content security policy needn't allow local files.
-  ipcMain.handle(IPC.settingsChimeSound, async () => {
-    const path = settingsFile.state().global.chimeSound?.trim()
-    if (!path || !(AUDIO_EXTENSIONS as readonly string[]).includes(extname(path).slice(1).toLowerCase())) return null
-    try {
-      if ((await stat(path)).size > MAX_CHIME_BYTES) return null
-      return new Uint8Array(await readFile(path))
-    } catch {
-      return null
-    }
-  })
+  ipcMain.handle(IPC.settingsChimeSound, () => readChime(chimesDir(), settingsFile.state().global.chimeSound))
 }
 
 /** What a session's view showed, sent along when it moves to another window. */
@@ -1499,6 +1513,7 @@ app.whenReady().then(() => {
     }
   })
   registerIpc(sessions, settingsFile)
+  void importLegacyChime(settingsFile)
   phone = new PhoneService({
     dataDir,
     // The phone client is a page of the renderer build (SPEC → Remote and mobile).

@@ -60,7 +60,7 @@ export type GlobalSettings = {
   sessionOrder: SessionOrder
   /** Play a sound when a turn finishes in a session that isn't in front of the user. */
   turnEndSound: boolean
-  /** An audio file the chime plays instead of the built-in one; empty or omitted for the built-in chime. */
+  /** An imported sound's file name in Gloss's chimes folder, played instead of the built-in chime; empty or omitted for the built-in one. */
   chimeSound?: string
   /** How loud the chime plays, 0 to 100; omitted means 100. */
   chimeVolume?: number
@@ -238,7 +238,7 @@ export const SETTING_FIELDS: readonly SettingField[] = [
   },
   {
     key: 'chimeSound', scope: 'global', type: 'string', label: 'Chime sound',
-    description: 'An audio file to play instead of the built-in chime.',
+    description: 'Import your own sounds and pick one to play instead of the built-in chime.',
     placeholder: 'Built-in chime', file: { name: 'Audio', extensions: AUDIO_EXTENSIONS }
   },
   {
