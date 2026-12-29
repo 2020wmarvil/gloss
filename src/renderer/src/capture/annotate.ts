@@ -112,12 +112,27 @@ export function isTiny(s: Shape): boolean {
 }
 
 /** The annotated capture as the image attachment that is sent: marks and pins drawn in, the pins kept. */
-export async function flatten(a: Annotation): Promise<Extract<Attachment, { kind: 'image' }>> {
+/** The capture with its marks and pins drawn in, at its own size. */
+async function render(a: Annotation): Promise<HTMLCanvasElement> {
   const { width, height } = a.capture
   const canvas = document.createElement('canvas')
   canvas.width = width
   canvas.height = height
   paint(canvas.getContext('2d')!, await loadImage(a.capture), { width, height, shapes: a.shapes, pins: a.pins })
+  return canvas
+}
+
+/** Copies the annotated capture to the clipboard as a PNG (the clipboard takes no JPEG). */
+export async function copyToClipboard(a: Annotation): Promise<void> {
+  const canvas = await render(a)
+  const blob = await new Promise<Blob>((resolve, reject) =>
+    canvas.toBlob((b) => (b ? resolve(b) : reject(new Error("Couldn't copy the capture."))), 'image/png')
+  )
+  await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })])
+}
+
+export async function flatten(a: Annotation): Promise<Extract<Attachment, { kind: 'image' }>> {
+  const canvas = await render(a)
   let url = canvas.toDataURL('image/png')
   let mimeType = 'image/png'
   if (url.length - url.indexOf(',') - 1 > MAX_PNG_BASE64) {

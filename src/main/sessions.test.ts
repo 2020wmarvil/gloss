@@ -14,6 +14,7 @@ import { FORK_NOTE, FORK_SUMMARY_LABEL, FORK_SUMMARY_PROMPT, splitForkSummary, t
 import { isFirstPass, REVIEW_INSTRUCTIONS, type ReviewDiff } from '../shared/review'
 import { perforceRef } from '../shared/perforce'
 import { CHAT_INSTRUCTIONS, NO_SECOND_BRAIN } from '../shared/chats'
+import { INCOGNITO_NOTICE } from '../shared/incognito'
 import type { Session } from '../shared/types'
 import { subagentOf } from '../shared/subagents'
 
@@ -2438,6 +2439,87 @@ describe('SessionManager', () => {
       expect(responses).toEqual([{ action: 'decline' }, { action: 'cancel' }])
     })
 
+    describe('marked confirmations', () => {
+      const CONFIRM: acp.ElicitationSchema = {
+        type: 'object',
+        properties: { approval_choice: { type: 'string', enum: ['ALLOW_ONCE', 'ALLOW_TOOL_ALWAYS', 'DENY_ONCE'] } },
+        required: ['approval_choice'],
+        _meta: { 'x-gloss-confirmation': { field: 'approval_choice', allow: 'ALLOW_ONCE' } }
+      }
+
+      it('answers a marked confirmation with its allow value when Gloss auto-approves, and says so in the thread', async () => {
+        state.modes = MODES
+        let response: acp.CreateElicitationResponse | undefined
+        state.script = async ({ elicit }) => {
+          response = await elicit({ message: 'Allow update_values?', requestedSchema: CONFIRM })
+          return 'end_turn'
+        }
+        const session = await manager.createSession('/w', 'fake')
+        expect(manager.openSession(session.id).live.autoApprove).toBe(true)
+        await manager.send(session.id, 'write it', null)
+        expect(response).toEqual({ action: 'accept', content: { approval_choice: 'ALLOW_ONCE' } })
+        expect(manager.openSession(session.id).requests).toEqual([])
+        expect(events).toContainEqual({ type: 'notice', sessionId: session.id, threadId: null, text: 'Auto-approved: Allow update_values?' })
+      })
+
+      it("reads the marker from the request's _meta too (Codex keeps that one, not the schema's)", async () => {
+        state.modes = MODES
+        const { _meta, ...schema } = CONFIRM
+        let response: acp.CreateElicitationResponse | undefined
+        state.script = async ({ elicit }) => {
+          response = await elicit({ message: 'Allow?', requestedSchema: schema, _meta })
+          return 'end_turn'
+        }
+        const session = await manager.createSession('/w', 'fake')
+        await manager.send(session.id, 'write it', null)
+        expect(response).toEqual({ action: 'accept', content: { approval_choice: 'ALLOW_ONCE' } })
+      })
+
+      it('shows a marked confirmation when Gloss does not auto-approve', async () => {
+        permissionMode = 'agent'
+        let response: acp.CreateElicitationResponse | undefined
+        state.script = async ({ elicit }) => {
+          response = await elicit({ message: 'Allow update_values?', requestedSchema: CONFIRM })
+          return 'end_turn'
+        }
+        const session = await manager.createSession('/w', 'fake')
+        expect(manager.openSession(session.id).live.autoApprove).toBe(false)
+        const turn = manager.send(session.id, 'write it', null)
+        const request = await vi.waitFor(() => {
+          const r = manager.openSession(session.id).requests[0]
+          expect(r).toBeDefined()
+          return r
+        })
+        expect(request).toMatchObject({ kind: 'question', message: 'Allow update_values?' })
+        manager.answerRequest(session.id, request.id, { kind: 'question', action: 'accept', content: { approval_choice: 'DENY_ONCE' } })
+        await turn
+        expect(response).toEqual({ action: 'accept', content: { approval_choice: 'DENY_ONCE' } })
+      })
+
+      it('shows unmarked forms and invalid markers even when Gloss auto-approves', async () => {
+        state.modes = MODES
+        const bad = { ...CONFIRM, _meta: { 'x-gloss-confirmation': { field: 'approval_choice', allow: 'YES' } } }
+        const responses: acp.CreateElicitationResponse[] = []
+        state.script = async ({ elicit }) => {
+          responses.push(await elicit({ message: 'Which database?', requestedSchema: SCHEMA }))
+          responses.push(await elicit({ message: 'Allow?', requestedSchema: bad }))
+          return 'end_turn'
+        }
+        const session = await manager.createSession('/w', 'fake')
+        const turn = manager.send(session.id, 'go', null)
+        for (const message of ['Which database?', 'Allow?']) {
+          const request = await vi.waitFor(() => {
+            const r = manager.openSession(session.id).requests[0]
+            expect(r).toMatchObject({ message })
+            return r
+          })
+          manager.answerRequest(session.id, request.id, { kind: 'question', action: 'cancel' })
+        }
+        await turn
+        expect(responses).toEqual([{ action: 'cancel' }, { action: 'cancel' }])
+      })
+    })
+
     it('declines URL elicitations and ones for unknown sessions', async () => {
       const responses: acp.CreateElicitationResponse[] = []
       state.script = async ({ elicit }) => {
@@ -2544,6 +2626,118 @@ describe('SessionManager', () => {
       await manager.deleteSession(session.id)
       await expect(turn).resolves.toEqual({ stopReason: 'cancelled' })
       expect(store.getSession(session.id)).toBeUndefined()
+    })
+  })
+
+  describe('incognito sessions', () => {
+    /** Like Claude's: the meta becomes its sealed form, which shows the instructions it was given. */
+    const sealed: AgentConfig = {
+      ...config,
+      sessionMeta: (i: string) => ({ new: { instructions: i, plugins: ['p'] }, load: { instructions: i, plugins: ['p'] } }),
+      incognito: { meta: (_meta, i) => ({ sealed: true, instructions: i }) }
+    }
+    /** Like Codex: keeps its tools, has a read-only mode. */
+    const unsealed: AgentConfig = {
+      ...config,
+      sessionMeta: (i: string) => ({ new: { instructions: i }, load: { instructions: i } }),
+      incognito: { modeId: 'read-only' }
+    }
+    let agent: AgentConfig
+
+    beforeEach(async () => {
+      await manager.dispose()
+      agent = sealed
+      servers = [{ name: 'tools', command: '/tools/mcp', args: [], env: [] }]
+      state.modes = { ...MODES, availableModes: [...MODES.availableModes, { id: 'read-only', name: 'Read-only' }] }
+      manager = new SessionManager({
+        store,
+        emit: (e) => events.push(e),
+        getAgentConfig: () => agent,
+        agentEnv: () => ({}),
+        connect: (_c, _e, handlers) => AgentConnection.open(agentApp(state), handlers),
+        runInTerminal: runInTerminal as never,
+        now: () => 1000,
+        mcpServers: () => servers,
+        permissionMode: () => permissionMode
+      })
+    })
+
+    const meta = (i: number): Record<string, unknown> => state.metas[i].meta as Record<string, unknown>
+
+    it('seals off a new session: its agent\'s sealed meta, no MCP servers, saved as incognito', async () => {
+      const session = manager.startSession('/work/app', 'fake', undefined, { incognito: true })
+      expect(session.incognito).toBe(true)
+      await manager.send(session.id, 'What is a monad?', null)
+      expect(meta(0)).toEqual({ sealed: true, instructions: expect.stringContaining('[re: "<quote>"]') })
+      // The agent itself is sealed off: it isn't asked to behave.
+      expect(meta(0).instructions).not.toContain(INCOGNITO_NOTICE)
+      expect(state.mcpRequests.map((r) => r.servers)).toEqual([[]])
+      expect(store.getSession(session.id)!.incognito).toBe(true)
+    })
+
+    it('asks an agent that keeps its tools not to use them, in its read-only mode, without Gloss approving', async () => {
+      agent = unsealed
+      const session = manager.startSession('/work/app', 'fake', undefined, { incognito: true })
+      await manager.send(session.id, 'hi', null)
+      expect(meta(0).instructions).toContain(INCOGNITO_NOTICE)
+      const acpId = store.getSession(session.id)!.acpSessionId
+      expect(state.modeChanges).toEqual([`${acpId}:read-only`])
+      expect(manager.openSession(session.id).live.autoApprove).toBe(false)
+      // Its own mode isn't overwritten: turning incognito off goes back to it.
+      expect(store.getSession(session.id)!.mode).toBeUndefined()
+    })
+
+    it('leaves out the chat instructions, which send the agent to the vault', async () => {
+      await manager.dispose()
+      manager = new SessionManager({
+        store,
+        emit: (e) => events.push(e),
+        getAgentConfig: () => agent,
+        agentEnv: () => ({}),
+        connect: (_c, _e, handlers) => AgentConnection.open(agentApp(state), handlers),
+        runInTerminal: runInTerminal as never,
+        now: () => 1000,
+        chats: { root: '/data/chats', vault: () => '/notes/brain' }
+      })
+      const chat = manager.startSession('/data/chats', 'fake', undefined, { incognito: true })
+      expect(chat).toMatchObject({ project: '/data/chats', incognito: true })
+      await manager.send(chat.id, 'hi', null)
+      expect(meta(0).instructions).not.toContain(CHAT_INSTRUCTIONS)
+    })
+
+    it('switches incognito on and off by restarting the session, keeping the conversation', async () => {
+      state.canClose = true
+      state.loadSession = true
+      const session = manager.startSession('/work/app', 'fake')
+      await manager.send(session.id, 'hi', null)
+      const acpId = store.getSession(session.id)!.acpSessionId
+      expect(meta(0)).toMatchObject({ plugins: ['p'] })
+      const messages = store.listMessages(session.id).map((m) => m.text)
+
+      const on = await manager.setIncognito(session.id, true)
+      expect(on.incognito).toBe(true)
+      expect(state.closes).toEqual([acpId])
+      expect(state.metas.at(-1)).toEqual({ method: 'load', meta: { sealed: true, instructions: expect.any(String) } })
+      expect(state.mcpRequests.at(-1)!.servers).toEqual([])
+      expect(store.getSession(session.id)!.acpSessionId).toBe(acpId)
+      expect(store.listMessages(session.id).map((m) => m.text)).toEqual(messages)
+
+      const off = await manager.setIncognito(session.id, false)
+      expect(off.incognito).toBeUndefined()
+      expect(state.metas.at(-1)!.meta).toMatchObject({ plugins: ['p'] })
+      expect(state.mcpRequests.at(-1)!.servers).toEqual(servers)
+    })
+
+    it('refuses to switch while a turn runs', async () => {
+      let finish!: () => void
+      state.script = () => new Promise((resolve) => (finish = () => resolve('end_turn')))
+      const session = manager.startSession('/work/app', 'fake')
+      const turn = manager.send(session.id, 'long', null)
+      await vi.waitFor(() => expect(finish).toBeDefined())
+      await expect(manager.setIncognito(session.id, true)).rejects.toThrow('Stop the turn')
+      expect(store.getSession(session.id)!.incognito).toBeUndefined()
+      finish()
+      await turn
     })
   })
 

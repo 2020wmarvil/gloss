@@ -1,5 +1,6 @@
 // Agent configurations. A small table so more ACP agents can be added later.
 import type { CliKind } from './agentCli'
+import { INCOGNITO_PROMPT } from '../shared/incognito'
 
 export type AgentConfig = {
   id: string
@@ -33,6 +34,13 @@ export type AgentConfig = {
    * instructions (SPEC → Agent instructions), in whatever form it takes them.
    */
   sessionMeta?(instructions: string): { new?: Record<string, unknown>; load?: Record<string, unknown> }
+  /**
+   * How an incognito session is sealed off from the machine (SPEC → Incognito sessions).
+   * `meta` turns the session's `_meta` into one with no tools, settings, plugins or system
+   * prompt of the agent's own; an agent without it is only asked not to reach the machine.
+   * `modeId`: the mode an incognito session starts in (Codex's read-only).
+   */
+  incognito?: { meta?(meta: Record<string, unknown>, instructions: string): Record<string, unknown>; modeId?: string }
   /**
    * A tool call still `in_progress` when a turn ends normally is a job running in the
    * background, and its end comes later (SPEC → Background jobs).
@@ -97,7 +105,25 @@ function claudeAgent(): AgentConfig {
     sessionMeta: (instructions) => ({
       new: { systemPrompt: { append: instructions }, claudeCode: { emitRawSDKMessages: CLAUDE_MESSAGES } },
       load: { systemPrompt: { append: instructions }, claudeCode: { emitRawSDKMessages: CLAUDE_MESSAGES } }
-    })
+    }),
+    incognito: { meta: claudeIncognito }
+  }
+}
+
+/**
+ * An incognito Claude session: a plain system prompt in place of Claude Code's (whose
+ * environment section names the folder, platform and git status), no built-in tools, no
+ * settings files (so no CLAUDE.md, skills, hooks or plugins of the user's), and no MCP
+ * servers beyond Gloss's, which sends none. Gloss's plugins are dropped too. The adapter
+ * lets these options override its own, and counts them in the session's fingerprint, so a
+ * load with them restarts a session it runs without them (and the other way round).
+ */
+function claudeIncognito(meta: Record<string, unknown>, instructions: string): Record<string, unknown> {
+  const claude = (meta.claudeCode ?? {}) as Record<string, unknown>
+  return {
+    ...meta,
+    systemPrompt: `${INCOGNITO_PROMPT}\n\n${instructions}`,
+    claudeCode: { ...claude, options: { tools: [], settingSources: [], strictMcpConfig: true } }
   }
 }
 
@@ -118,7 +144,9 @@ function codexAgent(): AgentConfig {
     cli: { kind: 'codex', env: 'CODEX_PATH' },
     bypassModeId: 'agent-full-access',
     toolCallsOutliveTurns: true,
-    sessionMeta: (instructions) => ({ new: { jetbrains: { air: { customInstructions: instructions } } } })
+    sessionMeta: (instructions) => ({ new: { jetbrains: { air: { customInstructions: instructions } } } }),
+    // Codex can't turn its tools off over ACP. Read-only asks before any edit or network access.
+    incognito: { modeId: 'read-only' }
   }
 }
 

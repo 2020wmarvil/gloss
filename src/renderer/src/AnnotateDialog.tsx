@@ -9,6 +9,7 @@ import { ResizeHandle, useStoredWidth } from './resize'
 import type { Capture } from '@shared/capture'
 import type { Attachment, Pin } from '@shared/types'
 import {
+  copyToClipboard,
   flatten,
   isTiny,
   loadImage,
@@ -77,6 +78,10 @@ export function AnnotateDialog({ initial, onAdd, onCancel, onRetake, windowContr
   const pan = useRef<{ x: number; y: number; left: number; top: number } | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
+  /** Shown in the footer for a moment after Ctrl+C copies the capture. */
+  const [copied, setCopied] = useState(false)
+  const copiedTimer = useRef<ReturnType<typeof setTimeout>>(undefined)
+  useEffect(() => () => clearTimeout(copiedTimer.current), [])
   /** The pins panel: closed when the canvas opens, so it covers none of the capture; its width is remembered. */
   const [pinsWidth, setPinsWidth] = useStoredWidth('gloss:annotatePinsWidth')
   const [pinsShown, setPinsShown] = useState(false)
@@ -336,6 +341,18 @@ export function AnnotateDialog({ initial, onAdd, onCancel, onRetake, windowContr
     }
   }
 
+  async function copy(): Promise<void> {
+    setError(null)
+    try {
+      await copyToClipboard({ capture, ...marks })
+      setCopied(true)
+      clearTimeout(copiedTimer.current)
+      copiedTimer.current = setTimeout(() => setCopied(false), 1500)
+    } catch (err) {
+      setError(errorText(err))
+    }
+  }
+
   async function retake(): Promise<void> {
     if (!onRetake) return
     setError(null)
@@ -373,7 +390,10 @@ export function AnnotateDialog({ initial, onAdd, onCancel, onRetake, windowContr
       if (typing) root.current?.focus()
       else onCancel()
     } else if (!typing) {
-      if (commandMatches(e, 'fit')) fitView()
+      if (commandMatches(e, 'copyCapture')) {
+        e.preventDefault()
+        if (image) void copy()
+      } else if (commandMatches(e, 'fit')) fitView()
       else if (commandMatches(e, 'actualSize')) zoomTo(1)
       else {
         const t = TOOLS.find((x) => commandMatches(e, x.tool))
@@ -542,6 +562,7 @@ export function AnnotateDialog({ initial, onAdd, onCancel, onRetake, windowContr
       </div>
       <footer className="annotate-foot">
         {error && <span className="dialog-error">{error}</span>}
+        {!error && copied && <span className="muted" role="status">Copied to clipboard</span>}
         <span className="grow" />
         <button className="ghost" onClick={onCancel}>
           Cancel

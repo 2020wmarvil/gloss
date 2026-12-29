@@ -5,9 +5,9 @@ import { useEffect, useRef, useState } from 'react'
 import { sameFolder } from '@shared/paths'
 import { projectOf } from '@shared/worktree'
 import type { SessionOrder } from '@shared/settings'
-import type { AgentInfo, AgentSession, Project, RateLimit, ScheduledContinue, Session } from '@shared/types'
+import type { AgentInfo, AgentSession, Project, RateLimit, ScheduledContinue, Session, StartOptions } from '@shared/types'
 import { formatReset } from './StatusLine'
-import { AppWindow, ChevronDown, ChevronRight, ChevronsUpDown, CircleAlert, Ellipsis, Folder, FolderGit2, GitBranch, GitCompare, Info, List, Package, PanelLeft, Plus, RotateCcw, Search, Settings, Star, X } from 'lucide-react'
+import { AppWindow, Check, ChevronDown, ChevronRight, ChevronsUpDown, CircleAlert, Ellipsis, Folder, FolderGit2, GitBranch, GitCompare, HatGlasses, Info, List, Package, PanelLeft, Plus, RotateCcw, Search, Settings, Star, X } from 'lucide-react'
 import { folderName } from '@shared/paths'
 import { NO_SECOND_BRAIN } from '@shared/chats'
 
@@ -61,8 +61,8 @@ type Props = {
   onNewProject(): void
   onDeleteProject(path: string): void
   onSelect(id: string): void
-  /** Starts a session with the given agent and place, or the defaults (SPEC → Worktrees). */
-  onNew(agentId?: string, place?: string): void
+  /** Starts a session with the given agent and place, or the defaults (SPEC → Worktrees), incognito if asked (SPEC → Incognito sessions). */
+  onNew(agentId?: string, place?: string, options?: StartOptions): void
   /** Where New session starts in this project: `folder`, `worktree` (a new one) or an existing worktree's path. */
   place: string
   /** The branch of the starred existing worktree, for its row. */
@@ -146,6 +146,7 @@ export function Sidebar(props: Props): React.JSX.Element {
   /** What the ▾ menu will start: picked rows, starting on the defaults each time it opens. */
   const [pickPlace, setPickPlace] = useState(props.place)
   const [pickAgent, setPickAgent] = useState(props.defaultAgent)
+  const [pickIncognito, setPickIncognito] = useState(false)
   const agentMenu = useRef<HTMLDivElement>(null)
   const [menuFor, setMenuFor] = useState<string | null>(null)
   const [renaming, setRenaming] = useState<string | null>(null)
@@ -180,7 +181,7 @@ export function Sidebar(props: Props): React.JSX.Element {
 
   /** In the ▾ menu: the arrows move between the rows of a list, Enter starts. */
   function onAgentMenuKey(e: React.KeyboardEvent): void {
-    if (e.key === 'Enter' && !(e.target as HTMLElement).classList.contains('agent-star')) {
+    if (e.key === 'Enter' && !(e.target as HTMLElement).classList.contains('agent-star') && !(e.target as HTMLElement).classList.contains('new-incognito')) {
       e.preventDefault()
       start()
     } else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
@@ -198,7 +199,7 @@ export function Sidebar(props: Props): React.JSX.Element {
 
   function start(): void {
     setAgentMenuOpen(false)
-    props.onNew(pickAgent, pickPlace)
+    props.onNew(pickAgent, pickPlace, pickIncognito ? { incognito: true } : undefined)
   }
 
   const existing = props.place !== 'folder' && props.place !== 'worktree' ? props.place : null
@@ -314,6 +315,7 @@ export function Sidebar(props: Props): React.JSX.Element {
             <AppWindow className="popped-icon" aria-label="In its own window" />
           )}
           <small className="session-agent">
+            {s.incognito && <HatGlasses className="session-incognito" aria-label="Incognito" />}
             {agentName(s.agentId)}
             {s.review && (s.openThreads ?? 0) > 0 && ` · ${s.openThreads} open`}
             {props.scheduled?.[s.id] && ` · continues ${formatReset(props.scheduled[s.id].resumeAt)}`}
@@ -474,6 +476,7 @@ export function Sidebar(props: Props): React.JSX.Element {
                 setPickPlace(props.place)
                 const usable = props.agents.find((a) => a.id === props.defaultAgent && a.available !== false) ?? props.agents.find((a) => a.available !== false)
                 setPickAgent(usable?.id ?? props.defaultAgent)
+                setPickIncognito(false)
               }
               setAgentMenuOpen((o) => !o)
               setSwitcherOpen(false)
@@ -575,9 +578,23 @@ Click to retry.`}
                 </div>
               ))}
               </div>
+              <hr />
+              <button
+                className={`new-incognito${pickIncognito ? ' picked' : ''}`}
+                role="menuitemcheckbox"
+                aria-checked={pickIncognito}
+                title={pickAgent === 'claude'
+                  ? 'No tools, settings, CLAUDE.md or MCP servers: the agent can\'t see or change anything on this computer'
+                  : 'No MCP servers, a read-only mode where the agent has one, and the agent is asked not to use its tools. Only Claude Code can be fully sealed off.'}
+                onClick={() => setPickIncognito((on) => !on)}
+              >
+                <HatGlasses />
+                Incognito
+                {pickIncognito && <Check className="menu-link-end" />}
+              </button>
               <div className="new-start">
                 <button className="primary" onClick={start} disabled={props.agents.find((a) => a.id === pickAgent)?.available === false}>
-                  {chats ? 'Start chat' : `Start in ${placeName(pickPlace)}`}
+                  {pickIncognito ? (chats ? 'Start incognito chat' : `Start incognito in ${placeName(pickPlace)}`) : chats ? 'Start chat' : `Start in ${placeName(pickPlace)}`}
                 </button>
               </div>
             </div>

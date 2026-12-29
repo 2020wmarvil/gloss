@@ -6,7 +6,7 @@ import { isAbsolute, join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { app, BrowserWindow, clipboard, dialog, globalShortcut, ipcMain, Menu, nativeImage, nativeTheme, Notification, powerMonitor, powerSaveBlocker, screen, shell, type WebContents } from 'electron'
 import { IPC, type AppBadge, type GlossEvent, type MainAction, type OpenCodeStatus, type PaneState } from '../shared/ipc'
-import type { Anchor, Attachment, Pin, Project, Session } from '../shared/types'
+import type { Anchor, Attachment, Pin, Project, Session, StartOptions } from '../shared/types'
 import type { AnswerValue, RequestAnswer } from '../shared/requests'
 import { AgentConnection } from './acp'
 import { agentEnv, getAgentConfig, listAgents, type AgentConfig } from './agents'
@@ -969,7 +969,7 @@ function registerIpc(manager: SessionManager, settingsFile: SettingsFile): void 
   }, (cwd) => projectSettings(settingsFile.state().projects, cwd).versionControl === 'perforce')
   share(IPC.sessionsList, () => manager.listSessions())
   share(IPC.readMarkdownImage, (src: unknown, cwd: unknown) =>
-    readMarkdownImage(str(src, 'src'), cwd === undefined ? undefined : folderArg(cwd, 'cwd')), 'Only a Gloss window can load images.')
+    readMarkdownImage(str(src, 'src'), cwd === undefined ? undefined : folderArg(cwd, 'cwd'), settingsFile.state().global.remoteImages === true), 'Only a Gloss window can load images.')
   ipcMain.handle(IPC.openFileLink, async (_e, href: unknown) => {
     const link = fileLink(str(href, 'href'))
     if (!link || !isAbsolute(link.path)) throw new Error('Expected an absolute local file path.')
@@ -1061,15 +1061,23 @@ function registerIpc(manager: SessionManager, settingsFile: SettingsFile): void 
       }
     }
   })
-  share(IPC.sessionsCreate, (cwd: unknown, agentId: unknown) =>
-    manager.startSession(folderArg(cwd, 'cwd'), str(agentId, 'agentId'))
+  /** New session's options (SPEC → Incognito sessions): only `incognito`, a boolean. */
+  const startOptions = (options: unknown): StartOptions => {
+    if (options == null) return {}
+    if (typeof options !== 'object') throw new Error('Expected options to be an object')
+    const incognito = (options as { incognito?: unknown }).incognito
+    if (incognito !== undefined && typeof incognito !== 'boolean') throw new Error('Expected incognito to be a boolean')
+    return incognito ? { incognito } : {}
+  }
+  share(IPC.sessionsCreate, (cwd: unknown, agentId: unknown, options: unknown) =>
+    manager.startSession(folderArg(cwd, 'cwd'), str(agentId, 'agentId'), undefined, startOptions(options))
   )
-  share(IPC.sessionsCreateInWorktree, (project: unknown, agentId: unknown) =>
-    manager.startWorktreeSession(folderArg(project, 'project'), str(agentId, 'agentId'))
+  share(IPC.sessionsCreateInWorktree, (project: unknown, agentId: unknown, options: unknown) =>
+    manager.startWorktreeSession(folderArg(project, 'project'), str(agentId, 'agentId'), startOptions(options))
   )
   // An existing worktree is picked on the desktop's Worktrees screen; phones only start new ones.
-  ipcMain.handle(IPC.sessionsCreateIn, (_e, project: unknown, path: unknown, agentId: unknown) =>
-    manager.startSessionIn(folderArg(project, 'project'), folderArg(path, 'path'), str(agentId, 'agentId'))
+  ipcMain.handle(IPC.sessionsCreateIn, (_e, project: unknown, path: unknown, agentId: unknown, options: unknown) =>
+    manager.startSessionIn(folderArg(project, 'project'), folderArg(path, 'path'), str(agentId, 'agentId'), startOptions(options))
   )
   ipcMain.handle(IPC.worktreesList, (_e, project: unknown) => manager.listProjectWorktrees(folderArg(project, 'project')))
   ipcMain.handle(IPC.worktreesRemove, (_e, project: unknown, path: unknown) =>
@@ -1142,6 +1150,10 @@ function registerIpc(manager: SessionManager, settingsFile: SettingsFile): void 
   share(IPC.sessionsSetAutoApprove, (id: unknown, on: unknown) => {
     if (typeof on !== 'boolean') throw new Error('Expected on to be a boolean')
     return manager.setAutoApprove(str(id, 'id'), on)
+  })
+  ipcMain.handle(IPC.sessionsSetIncognito, (_e, id: unknown, on: unknown) => {
+    if (typeof on !== 'boolean') throw new Error('Expected on to be a boolean')
+    return manager.setIncognito(str(id, 'id'), on)
   })
   share(IPC.requestsAnswer, (sessionId: unknown, requestId: unknown, answer: unknown) =>
     manager.answerRequest(str(sessionId, 'sessionId'), str(requestId, 'requestId'), answerArg(answer))

@@ -34,9 +34,9 @@ it('opens local links only on click, prevents navigation, and shows editor failu
   expect(el.querySelector('[role="alert"]')).toBeNull()
 })
 
-it('loads local images inline relative to the session, blocks remote images, and shows failures', async () => {
+it('loads images through the main process, never by URL, and shows failures', async () => {
   const data = 'data:image/png;base64,aGVsbG8='
-  const readMarkdownImage = vi.fn().mockResolvedValue(data)
+  const readMarkdownImage = vi.fn((src: string) => src.startsWith('https:') ? Promise.reject(new Error('Remote images are off.')) : Promise.resolve(data))
   Object.defineProperty(window, 'gloss', { configurable: true, value: { readMarkdownImage } })
   const el = document.createElement('div')
   document.body.append(el)
@@ -46,8 +46,9 @@ it('loads local images inline relative to the session, blocks remote images, and
       <Markdown text="![QR](qr.png) ![tracker](https://example.com/pixel.png) ![unsafe](javascript:alert)" />
     </MarkdownImageDirectory>
   ))
-  expect(readMarkdownImage).toHaveBeenCalledExactlyOnceWith('qr.png', 'C:/project')
+  expect(readMarkdownImage.mock.calls).toEqual([['qr.png', 'C:/project'], ['https://example.com/pixel.png', 'C:/project']])
   expect(el.querySelector('img')?.getAttribute('src')).toBe(data)
+  expect(el.querySelector('[role="status"]')?.textContent).toContain('Remote images are off.')
   expect(el.querySelector('img')?.alt).toBe('QR')
   expect(el.querySelectorAll('img')).toHaveLength(1)
   readMarkdownImage.mockRejectedValueOnce(new Error('File no longer exists'))

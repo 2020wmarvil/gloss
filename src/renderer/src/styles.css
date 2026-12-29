@@ -3233,6 +3233,27 @@ a.status-item {
   color: var(--warn);
 }
 
+/* Incognito (SPEC → Incognito sessions): an icon while off, the accent while on. */
+.status-item.incognito-toggle.on {
+  color: var(--accent);
+  font-weight: 600;
+}
+
+/* A sidebar row's incognito mark, beside its agent's name. */
+.session-incognito {
+  width: 11px;
+  height: 11px;
+  vertical-align: -1px;
+  margin-right: 3px;
+}
+
+/* New session menu: start the next session incognito. */
+.menu .new-incognito {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
 .status-item.queue-count {
   color: var(--state-queued);
 }
@@ -4953,6 +4974,11 @@ kbd {
 .file-menu {
   position: fixed;
   min-width: 200px;
+}
+
+/* Above the image preview and lightbox it can open over. */
+.image-menu {
+  z-index: 120;
 }
 
 .selection-menu {

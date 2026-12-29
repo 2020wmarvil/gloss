@@ -45,6 +45,7 @@ export const COMMANDS: readonly Command[] = [
   {"id": "annotationRedo", "legacyKeys": ["Mod+Shift+Z"], "scope": "Annotating a capture", "keys": "Mod+Y", "label": "Redo annotation"},
   {"id": "fit", "scope": "Annotating a capture", "keys": "0", "label": "Fit window"},
   {"id": "actualSize", "scope": "Annotating a capture", "keys": "1", "label": "Actual size"},
+  {"id": "copyCapture", "scope": "Annotating a capture", "keys": "Mod+C", "label": "Copy annotated capture"},
   {"id": "addCapture", "editable": true, "scope": "Annotating a capture", "keys": "Mod+Enter", "label": "Add capture to message"},
   {"id": "cancelAnnotation", "scope": "Annotating a capture", "keys": "Escape", "label": "Leave note or cancel annotation"},
   {"id": "openSession", "scope": "Session list", "keys": "Enter", "label": "Open focused session"},

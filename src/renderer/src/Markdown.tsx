@@ -1,6 +1,7 @@
 // Renders untrusted agent markdown. No raw HTML (it is shown as text), only
 // web/mail links and absolute local file links (opened through the main
-// process), and local raster images loaded through the main process.
+// process), and raster images loaded through the main process: local ones, and
+// web ones when the Remote images setting is on (the main process decides).
 // Code blocks are highlighted and have a copy button.
 import { createContext, memo, useContext, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react'
 import ReactMarkdown, { defaultUrlTransform, type Components } from 'react-markdown'
@@ -53,6 +54,10 @@ function remarkHtmlAsText() {
 }
 
 const SAFE_LINK = /^(https?:|mailto:)/i
+const WEB_IMAGE = /^https?:\/\//i
+
+/** Image sources passed to the main process: local paths and web URLs. The <img> only ever gets the data: URL it returns. */
+const loadableImage = (src: string): boolean => imageLink(src) !== null || WEB_IMAGE.test(src)
 
 function FileLink({ href, children }: { href: string; children: React.ReactNode }): React.JSX.Element {
   const [error, setError] = useState<string | null>(null)
@@ -85,7 +90,7 @@ function LinkOrText({ href, children }: { href: string; children: React.ReactNod
 function LocalImage({ src, alt, title }: { src?: string; alt?: string; title?: string }): React.JSX.Element {
   const cwd = useContext(MarkdownImageDirectory)
   const [result, setResult] = useState<{ src: string; cwd?: string; data?: string; error?: string } | null>(null)
-  const local = src && imageLink(src) !== null
+  const local = src && loadableImage(src)
   useEffect(() => {
     if (!src || !local) return
     let active = true
@@ -256,7 +261,7 @@ const ParsedMarkdown = memo(function ParsedMarkdown({ text, anchors, breaks, spa
   return (
     <div className="md">
       <ReactMarkdown
-        urlTransform={(url, key) => key === 'src' ? (imageLink(url) !== null ? url : '') : fileLink(url) ? url : defaultUrlTransform(url)}
+        urlTransform={(url, key) => key === 'src' ? (loadableImage(url) ? url : '') : fileLink(url) ? url : defaultUrlTransform(url)}
         remarkPlugins={[
           remarkGfm,
           ...(breaks ? [remarkBreaks] : []),

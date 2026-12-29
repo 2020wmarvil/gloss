@@ -7,7 +7,7 @@ import type { GlossEvent, PaneState } from '@shared/ipc'
 import { sameFolder } from '@shared/paths'
 import { projectOf } from '@shared/worktree'
 import { projectSettings, type GlobalSettings } from '@shared/settings'
-import type { AgentSession, Project, Session, Worktree } from '@shared/types'
+import type { AgentSession, Project, Session, StartOptions, Worktree } from '@shared/types'
 import { WorktreesScreen } from './WorktreesScreen'
 import { PluginsScreen } from './PluginsScreen'
 import { hideFileList } from './ReviewView'
@@ -371,19 +371,21 @@ export function App(): React.JSX.Element {
     void updateSettings({ project: { path: projectPath, values: { newSessionPlace: value } } })
   }
 
-  /** Starts a session with the agent (else the default one) in `where` (else the project's place). */
-  async function newSession(agentId = agent?.id, where = place): Promise<void> {
+  /** Starts a session with the agent (else the default one) in `where` (else the project's place), incognito if asked. */
+  async function newSession(agentId = agent?.id, where = place, options?: StartOptions): Promise<void> {
     if (!projectPath) return openProject()
     if (!agentId) return
     setSidebarError(null)
     setCreating(true)
     try {
+      // Only an incognito start passes options.
+      const extra: [StartOptions] | [] = options?.incognito ? [options] : []
       const session =
         where === 'worktree'
-          ? await window.gloss.sessions.createInWorktree(projectPath, agentId)
+          ? await window.gloss.sessions.createInWorktree(projectPath, agentId, ...extra)
           : where === 'folder' || sameFolder(where, projectPath)
-            ? await window.gloss.sessions.create(projectPath, agentId)
-            : await window.gloss.sessions.createIn(projectPath, where, agentId)
+            ? await window.gloss.sessions.create(projectPath, agentId, ...extra)
+            : await window.gloss.sessions.createIn(projectPath, where, agentId, ...extra)
       await selectSession(session.id)
       void refreshProjects()
     } catch (err) {
@@ -817,7 +819,7 @@ export function App(): React.JSX.Element {
             onNewProject={() => void newProject()}
             onDeleteProject={(path) => void deleteProject(path)}
             onSelect={(id) => leavePlugins(() => void selectSession(id))}
-            onNew={(agentId, where) => leavePlugins(() => void newSession(agentId, where))}
+            onNew={(agentId, where, options) => leavePlugins(() => void newSession(agentId, where, options))}
             place={place}
             placeBranch={worktrees?.find((w) => !w.main && sameFolder(w.path, place))?.branch ?? null}
             onSetPlace={setPlace}

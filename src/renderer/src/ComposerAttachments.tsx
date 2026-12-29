@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { FileText, MapPin, Pencil, X } from 'lucide-react'
 import type { Attachment } from '@shared/types'
+import { useImageMenu } from './imageMenu'
 
 type ImageAttachment = Extract<Attachment, { kind: 'image' }>
 
@@ -14,12 +15,14 @@ export function ComposerAttachments({ attachments, canEditImage, onEditImage, on
 }): React.JSX.Element {
   const [preview, setPreview] = useState<ImageAttachment | null>(null)
   const trigger = useRef<HTMLButtonElement | null>(null)
+  const imageMenu = useImageMenu()
   const images = attachments.map((image, index) => ({ image, index })).filter((item): item is { image: ImageAttachment; index: number } => item.image.kind === 'image')
   const files = attachments.map((file, index) => ({ file, index })).filter((item): item is { file: Extract<Attachment, { kind: 'file' }>; index: number } => item.file.kind === 'file')
   return <div className="composer-attachments">
     {images.length > 0 && <ul className="attachment-strip" aria-label="Attached images">
       {images.map(({ image, index }) => <li className="attachment capture" key={index}>
-        <button type="button" className="capture-preview" aria-label={`Preview ${image.name}`} onClick={(e) => { trigger.current = e.currentTarget; setPreview(image) }}>
+        <button type="button" className="capture-preview" aria-label={`Preview ${image.name}`} onClick={(e) => { trigger.current = e.currentTarget; setPreview(image) }}
+          onContextMenu={imageMenu.onContextMenu(`data:${image.mimeType};base64,${image.data}`)}>
           <img src={`data:${image.mimeType};base64,${image.data}`} alt={image.name} />
         </button>
         <div className="capture-details">
@@ -39,11 +42,12 @@ export function ComposerAttachments({ attachments, canEditImage, onEditImage, on
         <button type="button" className="attachment-remove" aria-label={`Remove ${file.name}`} onClick={() => onRemove(index)}><X size={14} /></button>
       </li>)}
     </ul>}
-    {preview && <ImagePreview image={preview} onClose={() => { setPreview(null); trigger.current?.focus() }} />}
+    {preview && <ImagePreview image={preview} onContextMenu={imageMenu.onContextMenu(`data:${preview.mimeType};base64,${preview.data}`)} onClose={() => { setPreview(null); trigger.current?.focus() }} />}
+    {imageMenu.menu}
   </div>
 }
 
-function ImagePreview({ image, onClose }: { image: ImageAttachment; onClose(): void }): React.JSX.Element {
+function ImagePreview({ image, onClose, onContextMenu }: { image: ImageAttachment; onClose(): void; onContextMenu(e: React.MouseEvent): void }): React.JSX.Element {
   const close = useRef<HTMLButtonElement>(null)
   useEffect(() => { close.current?.focus() }, [])
   return createPortal(<div className="dialog-backdrop" onMouseDown={(e) => { if (e.target === e.currentTarget) onClose() }}>
@@ -52,7 +56,7 @@ function ImagePreview({ image, onClose }: { image: ImageAttachment; onClose(): v
       if (e.key === 'Escape') { e.preventDefault(); onClose() }
       if (e.key === 'Tab') { e.preventDefault(); close.current?.focus() }
     }}>
-      <img src={`data:${image.mimeType};base64,${image.data}`} alt={image.name} />
+      <img src={`data:${image.mimeType};base64,${image.data}`} alt={image.name} onContextMenu={onContextMenu} />
       <footer><span>{image.name}</span><button type="button" ref={close} onClick={onClose}>Close <kbd>Esc</kbd></button></footer>
     </div>
   </div>, document.body)

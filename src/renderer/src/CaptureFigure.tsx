@@ -7,6 +7,7 @@ import { MessageSquare, X } from 'lucide-react'
 import type { Attachment, Message } from '@shared/types'
 import type { OpenSession, Panel } from './App'
 import { pinRadius } from './capture/annotate'
+import { useImageMenu } from './imageMenu'
 
 /** What a log needs to make pins anchors; without it pins only show. */
 export type PinAnchors = {
@@ -140,6 +141,7 @@ export function CaptureFigure(props: Props): React.JSX.Element {
   const [enlarged, setEnlarged] = useState(false)
   const src = useImageSrc(message.id, index, image)
   const pins = image.pins ?? []
+  const imageMenu = useImageMenu()
 
   useEffect(() => {
     if (!enlarged) return
@@ -169,6 +171,7 @@ export function CaptureFigure(props: Props): React.JSX.Element {
           alt={pins.length ? `Screenshot with ${pins.length} ${pins.length === 1 ? 'pin' : 'pins'}` : image.name}
           onLoad={(e) => setSize({ width: e.currentTarget.naturalWidth, height: e.currentTarget.naturalHeight })}
           onClick={() => setEnlarged(true)}
+          onContextMenu={imageMenu.onContextMenu(src)}
         />}
         {targets}
       </div>
@@ -202,13 +205,14 @@ export function CaptureFigure(props: Props): React.JSX.Element {
               <X />
             </button>
             <div className="capture-frame">
-              <img src={src} alt="" />
+              <img src={src} alt="" onContextMenu={imageMenu.onContextMenu(src)} />
               {targets}
             </div>
             <p className="capture-lightbox-hint">{pins.length > 0 ? 'Click a pin to open its thread · Esc to close' : 'Esc to close'}</p>
           </div>,
           document.body
         )}
+      {imageMenu.menu}
     </figure>
   )
 }
