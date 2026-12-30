@@ -37,3 +37,18 @@ it('keeps controls outside previews and targets original attachment indices afte
     expect(document.activeElement).toBe(button('Preview wide.png'))
   } finally { act(() => root.unmount()); el.remove() }
 })
+
+it('opens a Copy image menu on right-click of an attached image', async () => {
+  const attachments: Attachment[] = [{ kind: 'image', name: 'shot.png', mimeType: 'image/png', data: 'abc' }]
+  const el = document.createElement('div')
+  document.body.append(el)
+  const root = createRoot(el)
+  try {
+    await act(async () => root.render(<ComposerAttachments attachments={attachments} canEditImage={() => true} onEditImage={() => {}} onRemove={() => {}} />))
+    const event = new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 10, clientY: 10 })
+    act(() => document.querySelector('button[aria-label="Preview shot.png"]')!.dispatchEvent(event))
+    expect(event.defaultPrevented).toBe(true)
+    const item = [...document.querySelectorAll<HTMLButtonElement>('.image-menu [role="menuitem"]')]
+    expect(item.map((b) => b.textContent)).toEqual(['Copy image'])
+  } finally { act(() => root.unmount()); el.remove() }
+})

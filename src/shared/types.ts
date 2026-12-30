@@ -21,6 +21,8 @@ export type Session = {
   mode?: string
   /** Gloss approves the agent's permission requests itself. Only for agents without a bypass mode. */
   autoApprove?: boolean
+  /** Sealed off from the machine: no tools, settings, instructions or MCP servers (SPEC → Incognito chats). */
+  incognito?: true
   /** The agent's `updatedAt` for the session when Gloss last synced it (SPEC → Shared sessions). */
   syncedAt?: string
   /** A review session (SPEC → Review sessions): what its diff compares. */
@@ -34,6 +36,9 @@ export type Session = {
   /** A fork thread's own session (SPEC → Fork threads): never listed, shown as that thread of its parent. */
   forkOf?: { sessionId: string; threadId: string }
 }
+
+/** How New session starts one. `incognito`: sealed off from the machine (SPEC → Incognito chats). */
+export type StartOptions = { incognito?: boolean }
 
 /** One of a project's worktrees, or the project folder itself (SPEC → Worktrees). */
 export type Worktree = {

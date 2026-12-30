@@ -45,7 +45,7 @@ function isEditable(target: EventTarget | null): boolean {
 export type MenuItem = { label: string; icon: LucideIcon; primary?: boolean; separatorBefore?: boolean; keys?: string; disabledReason?: string; run(): void }
 
 /** A menu at the pointer that keeps the selection while choosing; clicks elsewhere, scrolling and Escape close it. */
-export function SelectionContextMenu(props: { x: number; y: number; items: MenuItem[]; onClose(): void }): React.JSX.Element {
+export function SelectionContextMenu(props: { x: number; y: number; items: MenuItem[]; className?: string; onClose(): void }): React.JSX.Element {
   const { onClose } = props
   const element = useRef<HTMLDivElement>(null)
   const [position, setPosition] = useState({ left: props.x, top: props.y })
@@ -84,7 +84,7 @@ export function SelectionContextMenu(props: { x: number; y: number; items: MenuI
   return createPortal(
     <div
       ref={element}
-      className="menu file-menu selection-menu"
+      className={`menu file-menu selection-menu${props.className ? ` ${props.className}` : ''}`}
       role="menu"
       style={position}
       onMouseDown={(e) => {

@@ -9,7 +9,7 @@ import { sameFolder } from '@shared/paths'
 import { chatsFolder } from '@shared/chats'
 import type { AgentInfo, Session, Thread } from '@shared/types'
 import { canFork } from '@shared/composer'
-import { GitCompare, SquareArrowOutDownLeft, SquareArrowOutUpRight } from 'lucide-react'
+import { GitCompare, HatGlasses, SquareArrowOutDownLeft, SquareArrowOutUpRight } from 'lucide-react'
 import { Conversation } from './Conversation'
 import { GeneralPanel, ReviewThreadList } from './ReviewPanels'
 import { locations as threadLocations } from './reviewThreads'
@@ -67,6 +67,38 @@ export function WindowButton(props: { popped: boolean; onClick(): void }): React
   )
 }
 
+/**
+ * Incognito, by Pop out in a chat's header (SPEC → Incognito chats): the icon alone while off,
+ * an accent "Incognito" pill while on. Switching restarts the chat, so it waits for the turn.
+ */
+export function IncognitoButton(props: { session: Session; running: boolean; onError(text: string): void }): React.JSX.Element {
+  const on = props.session.incognito === true
+  const [switching, setSwitching] = useState(false)
+  const title = props.running
+    ? 'Stop the turn to switch incognito'
+    : on
+      ? 'Incognito: no tools, files, settings or MCP servers. Click to turn it off (restarts the chat).'
+      : 'Go incognito: restarts the chat with no tools, files, settings or MCP servers. What the agent already read stays in the conversation.'
+  return (
+    <button
+      className={`tool-button icon incognito-button${on ? ' on' : ''}${switching ? ' busy' : ''}`}
+      aria-pressed={on}
+      aria-label={on ? 'Incognito' : 'Go incognito'}
+      title={title}
+      disabled={props.running || switching}
+      onClick={() => {
+        setSwitching(true)
+        window.gloss.sessions.setIncognito(props.session.id, !on)
+          .catch((err: unknown) => props.onError(`Couldn't switch incognito: ${errorText(err)}`))
+          .finally(() => setSwitching(false))
+      }}
+    >
+      <HatGlasses aria-hidden />
+      {switching ? (on ? 'Leaving incognito…' : 'Going incognito…') : on && 'Incognito'}
+    </button>
+  )
+}
+
 type Props = {
   s: SessionState
   open: OpenSession
@@ -117,7 +149,10 @@ export function SessionPane(props: Props): React.JSX.Element {
   const windowButton = <WindowButton popped={props.popped} onClick={props.onWindow} />
   /** A chat has nothing to review (SPEC → Chats). */
   const isChat = !!settings && sameFolder(projectOf(open.session), chatsFolder(settings.path))
-  const reviewButton = isChat ? null : (
+  // A chat has incognito in its place, by Pop out (SPEC → Incognito chats).
+  const reviewButton = isChat ? (
+    open.session.forkOf ? null : <IncognitoButton session={open.session} running={runningThread !== undefined} onError={(text) => s.addNotice(id, null, text)} />
+  ) : (
     <button
       className="tool-button icon review-folder-button"
       title={`Review changes: this session's folder${commandHint('review')}`}

@@ -21,6 +21,7 @@ import type {
   Project,
   ScheduledContinue,
   Session,
+  StartOptions,
   SessionLive,
   Thread,
   Worktree,
@@ -326,11 +327,11 @@ export type GlossApi = {
   sessions: {
     list(): Promise<Session[]>
     /** Starts an agent session in `cwd`. Rejects if the agent can't start one. */
-    create(cwd: string, agentId: string): Promise<Session>
+    create(cwd: string, agentId: string, options?: StartOptions): Promise<Session>
     /** Starts a session in a new worktree of the project (SPEC → Worktrees). Rejects if git can't create it. */
-    createInWorktree(project: string, agentId: string): Promise<Session>
+    createInWorktree(project: string, agentId: string, options?: StartOptions): Promise<Session>
     /** Starts a session in one of the project's worktrees, or the project folder. */
-    createIn(project: string, path: string, agentId: string): Promise<Session>
+    createIn(project: string, path: string, agentId: string, options?: StartOptions): Promise<Session>
     /**
      * Opens a draft review of the project's branch, or the project's draft again (SPEC →
      * Review sessions). `baseRef` and `headRef` (null: the working tree) start a new one of that range.
@@ -375,6 +376,8 @@ export type GlossApi = {
     setMode(id: string, modeId: string): Promise<void>
     /** Turns Gloss's own approval of permission requests on or off (agents without a bypass mode). */
     setAutoApprove(id: string, on: boolean): Promise<void>
+    /** Turns incognito on or off, restarting the session on the agent (SPEC → Incognito chats). */
+    setIncognito(id: string, on: boolean): Promise<Session>
     /** Copies the session (or one thread) as markdown to the clipboard. */
     copyMarkdown(id: string, threadId: string | null): Promise<void>
     /** The session (or one thread) as markdown, for a phone to copy to its own clipboard. */
@@ -589,6 +592,7 @@ export const IPC = {
   sessionsSetChoice: 'gloss:sessions:setChoice',
   sessionsSetMode: 'gloss:sessions:setMode',
   sessionsSetAutoApprove: 'gloss:sessions:setAutoApprove',
+  sessionsSetIncognito: 'gloss:sessions:setIncognito',
   requestsAnswer: 'gloss:requests:answer',
   sessionsCopyMarkdown: 'gloss:sessions:copyMarkdown',
   sessionsMarkdown: 'gloss:sessions:markdown',

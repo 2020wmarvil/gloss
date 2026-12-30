@@ -1,11 +1,13 @@
 // Renders untrusted agent markdown. No raw HTML (it is shown as text), only
 // web/mail links and absolute local file links (opened through the main
-// process), and local raster images loaded through the main process.
+// process), and raster images loaded through the main process: local ones, and
+// web ones when the Remote images setting is on (the main process decides).
 // Code blocks are highlighted and have a copy button.
-import { createContext, memo, useContext, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react'
+import { createContext, memo, useContext, useDeferredValue, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import ReactMarkdown, { defaultUrlTransform, type Components } from 'react-markdown'
 import { fileLink, isHtmlFile, isMediaFile } from '../../shared/fileLink'
-import { imageLink } from '../../shared/imageLink'
+import { imageLink, PRIVATE_NETWORK_IMAGE, WEB_IMAGES_OFF } from '../../shared/imageLink'
+import { errorText } from './errors'
 import remarkBreaks from 'remark-breaks'
 import remarkGfm from 'remark-gfm'
 import { listItemSpans, type ListItemSpan } from './anchors'
@@ -53,6 +55,10 @@ function remarkHtmlAsText() {
 }
 
 const SAFE_LINK = /^(https?:|mailto:)/i
+const WEB_IMAGE = /^https?:\/\//i
+
+/** Image sources passed to the main process: local paths and web URLs. The <img> only ever gets the data: URL it returns. */
+const loadableImage = (src: string): boolean => imageLink(src) !== null || WEB_IMAGE.test(src)
 
 function FileLink({ href, children }: { href: string; children: React.ReactNode }): React.JSX.Element {
   const [error, setError] = useState<string | null>(null)
@@ -82,22 +88,60 @@ function LinkOrText({ href, children }: { href: string; children: React.ReactNod
   return useContext(LocalFileLinks) ? <FileLink href={href}>{children}</FileLink> : <span className="md-link-text" title={href}>{children}</span>
 }
 
-function LocalImage({ src, alt, title }: { src?: string; alt?: string; title?: string }): React.JSX.Element {
+/** Counts changes of the Show web images setting, so web images that failed load again once it is turned on. */
+let webImagesSetting: boolean | undefined
+let webImagesVersion = 0
+let watching = false
+const webImageListeners = new Set<() => void>()
+function watchWebImages(listener: () => void): () => void {
+  // window.gloss is fixed in the app; a test's stand-in may come without onEvent.
+  if (!watching && typeof window.gloss.onEvent === 'function') {
+    watching = true
+    window.gloss.onEvent((event) => {
+      if (event.type !== 'settings' || event.state.global.remoteImages === webImagesSetting) return
+      webImagesSetting = event.state.global.remoteImages
+      webImagesVersion++
+      webImageListeners.forEach((l) => l())
+    })
+  }
+  webImageListeners.add(listener)
+  return () => { webImageListeners.delete(listener) }
+}
+
+function LocalImage({ src, alt, title }: { src?: string; alt?: string; title?: string }): React.JSX.Element | null {
   const cwd = useContext(MarkdownImageDirectory)
+  const desktop = useContext(LocalFileLinks)
   const [result, setResult] = useState<{ src: string; cwd?: string; data?: string; error?: string } | null>(null)
-  const local = src && imageLink(src) !== null
+  const [enableError, setEnableError] = useState<string | null>(null)
+  const local = src && loadableImage(src)
+  const web = !!src && WEB_IMAGE.test(src)
+  const version = useSyncExternalStore(watchWebImages, () => web ? webImagesVersion : 0, () => 0)
   useEffect(() => {
     if (!src || !local) return
     let active = true
     void window.gloss.readMarkdownImage(src, cwd).then(
       (data) => { if (active) setResult({ src, cwd, data }) },
-      (error: unknown) => { if (active) setResult({ src, cwd, error: error instanceof Error ? error.message : String(error) }) }
+      (error: unknown) => { if (active) setResult({ src, cwd, error: errorText(error) }) }
     )
     return () => { active = false }
-  }, [src, cwd, local])
+  }, [src, cwd, local, version])
   const current = result?.src === src && result?.cwd === cwd ? result : null
   if (current?.data && !current.error) return <img className="md-local-image" src={current.data} alt={alt ?? ''} title={title} onError={() => setResult({ src: src!, cwd, error: 'Image could not be decoded.' })} />
-  return <span className="md-image" title={current?.error ?? src}>[image{alt ? `: ${alt}` : ''}]{current?.error && <span role="status"> {current.error}</span>}</span>
+  if (current?.error === PRIVATE_NETWORK_IMAGE) return null
+  const label = `[image${alt ? `: ${alt}` : ''}]`
+  if (current?.error === WEB_IMAGES_OFF && desktop) {
+    return (
+      <span className="md-image" title={src}>
+        {label}{' '}
+        <button type="button" className="link-button" onClick={() => {
+          setEnableError(null)
+          void window.gloss.settings.update({ global: { remoteImages: true } }).catch((e: unknown) => setEnableError(errorText(e)))
+        }}>Show web images</button>
+        {enableError && <span role="alert"> {enableError}</span>}
+      </span>
+    )
+  }
+  return <span className="md-image" title={current?.error ?? src}>{label}{current?.error && <span role="status"> {current.error}</span>}</span>
 }
 
 const baseComponents: Components = {
@@ -256,7 +300,7 @@ const ParsedMarkdown = memo(function ParsedMarkdown({ text, anchors, breaks, spa
   return (
     <div className="md">
       <ReactMarkdown
-        urlTransform={(url, key) => key === 'src' ? (imageLink(url) !== null ? url : '') : fileLink(url) ? url : defaultUrlTransform(url)}
+        urlTransform={(url, key) => key === 'src' ? (loadableImage(url) ? url : '') : fileLink(url) ? url : defaultUrlTransform(url)}
         remarkPlugins={[
           remarkGfm,
           ...(breaks ? [remarkBreaks] : []),

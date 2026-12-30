@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { AGENT_INSTRUCTIONS } from '../shared/wire'
+import { INCOGNITO_PROMPT } from '../shared/incognito'
 import { agentEnv, getAgentConfig, listAgents, type AgentConfig } from './agents'
 
 const config: AgentConfig = {
@@ -52,6 +53,20 @@ describe('agentEnv', () => {
     })
     const antigravity = { antigravity: { systemPrompt: { append: AGENT_INSTRUCTIONS } } }
     expect(getAgentConfig('antigravity').sessionMeta?.(AGENT_INSTRUCTIONS)).toEqual({ new: antigravity, load: antigravity })
+  })
+
+  it("seals off an incognito Claude session: a plain prompt, no tools, settings, plugins or MCP config (SPEC → Incognito chats)", () => {
+    const claude = getAgentConfig('claude')
+    // What Gloss's plugins add (SPEC → Plugins) goes too.
+    const meta = { ...claude.sessionMeta!(AGENT_INSTRUCTIONS).new!, claudeCode: { emitRawSDKMessages: [], options: { plugins: [{ type: 'local', path: '/p' }] } } }
+    expect(claude.incognito?.meta?.(meta, AGENT_INSTRUCTIONS)).toEqual({
+      // A string replaces Claude Code's own prompt, environment section and all.
+      systemPrompt: `${INCOGNITO_PROMPT}\n\n${AGENT_INSTRUCTIONS}`,
+      claudeCode: { emitRawSDKMessages: [], options: { tools: [], settingSources: [], strictMcpConfig: true } }
+    })
+    // Codex can't be: it starts in its read-only mode.
+    expect(getAgentConfig('codex').incognito).toEqual({ modeId: 'read-only' })
+    expect(getAgentConfig('antigravity').incognito).toBeUndefined()
   })
 
   it('runs the Antigravity CLI as its own ACP server, starting sessions in Auto', () => {

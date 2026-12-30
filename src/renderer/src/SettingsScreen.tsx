@@ -29,7 +29,7 @@ const GENERAL_GROUPS: readonly { title: string; keys: readonly string[] }[] = [
   { title: 'System', keys: ['closeToTray', 'startAtLogin', 'keepAwake'] },
   { title: 'Sessions', keys: ['permissionMode', 'sessionOrder', 'reviewWindow', 'autoContinueAtUsageLimit'] },
   { title: 'Files and folders', keys: ['externalEditor', 'projectsFolder', 'secondBrain'] },
-  { title: 'Appearance', keys: ['theme'] },
+  { title: 'Appearance', keys: ['theme', 'remoteImages'] },
   { title: 'Sound', keys: ['turnEndSound', 'chimeSound', 'chimeVolume'] }
 ]
 /** Enum fields shown as a segmented control rather than a dropdown. */

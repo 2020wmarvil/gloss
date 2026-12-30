@@ -257,6 +257,10 @@ const MIGRATIONS: (string | ((db: DatabaseSync) => void))[] = [
       })
       update.run(JSON.stringify(withoutImageData(attachments)), r.id as string)
     }
+  },
+  // An incognito session: sealed off from the machine (SPEC → Incognito chats).
+  (db) => {
+    if (!db.prepare('PRAGMA table_info(sessions)').all().some((c) => c.name === 'incognito')) db.exec('ALTER TABLE sessions ADD COLUMN incognito INTEGER')
   }
 ]
 
@@ -287,6 +291,7 @@ function toSession(r: Row): Session {
     ...(r.effort != null ? { effort: r.effort as string } : {}),
     ...(r.mode != null ? { mode: r.mode as string } : {}),
     ...(r.auto_approve != null ? { autoApprove: Number(r.auto_approve) === 1 } : {}),
+    ...(r.incognito ? { incognito: true as const } : {}),
     ...(r.synced_at != null ? { syncedAt: r.synced_at as string } : {}),
     ...(r.review_base != null
       ? {
@@ -499,7 +504,7 @@ export class Store {
   insertSession(s: Session): void {
     this.db
       .prepare(
-        'INSERT INTO sessions (id, agent_id, acp_session_id, cwd, title, created_at, title_set, review_base, review_head, draft, project, fork_session, fork_thread) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
+        'INSERT INTO sessions (id, agent_id, acp_session_id, cwd, title, created_at, title_set, review_base, review_head, draft, project, fork_session, fork_thread, incognito) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
       )
       .run(
         s.id,
@@ -514,7 +519,8 @@ export class Store {
         s.draft ? 1 : null,
         s.project ?? null,
         s.forkOf?.sessionId ?? null,
-        s.forkOf?.threadId ?? null
+        s.forkOf?.threadId ?? null,
+        s.incognito ? 1 : null
       )
   }
 
@@ -558,6 +564,8 @@ export class Store {
   updateSession(
     id: string,
     patch: Partial<Pick<Session, 'acpSessionId' | 'title' | 'titleSet' | 'model' | 'effort' | 'mode' | 'autoApprove' | 'review'>> & {
+      /** false turns incognito off. */
+      incognito?: boolean
       syncedAt?: string | null
       /** false lists a draft review. */
       draft?: false
@@ -586,6 +594,9 @@ export class Store {
     }
     if (patch.autoApprove !== undefined) {
       this.db.prepare('UPDATE sessions SET auto_approve = ? WHERE id = ?').run(patch.autoApprove ? 1 : 0, id)
+    }
+    if (patch.incognito !== undefined) {
+      this.db.prepare('UPDATE sessions SET incognito = ? WHERE id = ?').run(patch.incognito ? 1 : null, id)
     }
     if (patch.syncedAt !== undefined) {
       this.db.prepare('UPDATE sessions SET synced_at = ? WHERE id = ?').run(patch.syncedAt, id)

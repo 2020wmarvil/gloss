@@ -7,7 +7,7 @@ import type { GlossEvent, PaneState } from '@shared/ipc'
 import { sameFolder } from '@shared/paths'
 import { projectOf } from '@shared/worktree'
 import { projectSettings, type GlobalSettings } from '@shared/settings'
-import type { AgentSession, Project, Session, Worktree } from '@shared/types'
+import type { AgentSession, Project, Session, StartOptions, Worktree } from '@shared/types'
 import { WorktreesScreen } from './WorktreesScreen'
 import { PluginsScreen } from './PluginsScreen'
 import { hideFileList } from './ReviewView'
@@ -30,7 +30,7 @@ import {
 } from './resize'
 import { modKey } from './shortcuts'
 import { FolderOpen, Plus } from 'lucide-react'
-import { BrandMark, TitleBar } from './Brand'
+import { BrandMark, TitleBar, type PlaceTabs } from './Brand'
 import { playChime } from './chime'
 import { upsert, useSession } from './useSession'
 import { useAppData } from './useAppData'
@@ -168,6 +168,9 @@ export function App(): React.JSX.Element {
   /** Views visited, and the current one; `moving` while back or forward restores one. */
   const history = useRef<{ views: View[]; at: number; moving: boolean }>({ views: [], at: -1, moving: false })
   const project = projects.find((p) => projectPath !== null && sameFolder(p.path, projectPath)) ?? null
+  /** The project Code goes back to from Chats (SPEC → Chats). */
+  const lastCodeProject = useRef<string | null>(null)
+  if (project && !project.chats) lastCodeProject.current = project.path
   const agent = settings ? agents.find((a) => a.id === settings.global.defaultAgent) ?? agents[0] : undefined
 
   const refreshProjects = useCallback(async () => setProjects(await window.gloss.projects.list()), [])
@@ -371,19 +374,21 @@ export function App(): React.JSX.Element {
     void updateSettings({ project: { path: projectPath, values: { newSessionPlace: value } } })
   }
 
-  /** Starts a session with the agent (else the default one) in `where` (else the project's place). */
-  async function newSession(agentId = agent?.id, where = place): Promise<void> {
+  /** Starts a session with the agent (else the default one) in `where` (else the project's place), incognito if asked. */
+  async function newSession(agentId = agent?.id, where = place, options?: StartOptions): Promise<void> {
     if (!projectPath) return openProject()
     if (!agentId) return
     setSidebarError(null)
     setCreating(true)
     try {
+      // Only an incognito start passes options.
+      const extra: [StartOptions] | [] = options?.incognito ? [options] : []
       const session =
         where === 'worktree'
-          ? await window.gloss.sessions.createInWorktree(projectPath, agentId)
+          ? await window.gloss.sessions.createInWorktree(projectPath, agentId, ...extra)
           : where === 'folder' || sameFolder(where, projectPath)
-            ? await window.gloss.sessions.create(projectPath, agentId)
-            : await window.gloss.sessions.createIn(projectPath, where, agentId)
+            ? await window.gloss.sessions.create(projectPath, agentId, ...extra)
+            : await window.gloss.sessions.createIn(projectPath, where, agentId, ...extra)
       await selectSession(session.id)
       void refreshProjects()
     } catch (err) {
@@ -773,10 +778,28 @@ export function App(): React.JSX.Element {
     h.at = h.views.length - 1
   }, [showSettings, showPlugins, showWorktrees, projectPath, sessionId, panelThread, openId])
 
+  /** The title bar's Code and Chats tabs (SPEC → Chats), shown while there is a Chats. */
+  const chatsProject = projects.find((p) => p.chats)
+  const placeTabs: PlaceTabs | undefined = chatsProject && {
+    chats: !!project?.chats,
+    onChats: () => {
+      if (project?.chats) return
+      setShowWorktrees(false)
+      selectProject(chatsProject.path, sessions)
+    },
+    onCode: () => {
+      if (project && !project.chats) return
+      const code = projects.filter((p) => !p.chats)
+      const back = code.find((p) => lastCodeProject.current !== null && sameFolder(p.path, lastCodeProject.current)) ?? code[0]
+      if (back) selectProject(back.path, sessions)
+      else void openProject()
+    }
+  }
+
   return (
     <CaptureShortcut.Provider value={settings?.global.captureShortcut ?? ''}>
     <div className="app">
-      <TitleBar />
+      <TitleBar tabs={placeTabs} />
       {sidebarWidth === null ? (
         <SidebarRail
           count={project ? sessions.filter((x) => sameFolder(projectOf(x), project.path)).length : 0}
@@ -817,7 +840,7 @@ export function App(): React.JSX.Element {
             onNewProject={() => void newProject()}
             onDeleteProject={(path) => void deleteProject(path)}
             onSelect={(id) => leavePlugins(() => void selectSession(id))}
-            onNew={(agentId, where) => leavePlugins(() => void newSession(agentId, where))}
+            onNew={(agentId, where, options) => leavePlugins(() => void newSession(agentId, where, options))}
             place={place}
             placeBranch={worktrees?.find((w) => !w.main && sameFolder(w.path, place))?.branch ?? null}
             onSetPlace={setPlace}

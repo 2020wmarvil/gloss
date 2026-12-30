@@ -64,6 +64,8 @@ export type GlobalSettings = {
   chimeSound?: string
   /** How loud the chime plays, 0 to 100; omitted means 100. */
   chimeVolume?: number
+  /** Show web (http and https) images in messages, fetched by the main process (SPEC → Security, Markdown images); omitted means off. */
+  remoteImages?: boolean
   /** The permission mode new sessions start in. */
   permissionMode: PermissionModeSetting
   /** The command that opens a file in the user's editor (`{file}`, `{line}`); empty for the system's default app. */
@@ -240,6 +242,10 @@ export const SETTING_FIELDS: readonly SettingField[] = [
     key: 'chimeSound', scope: 'global', type: 'string', label: 'Chime sound',
     description: 'Import your own sounds and pick one to play instead of the built-in chime.',
     placeholder: 'Built-in chime', file: { name: 'Audio', extensions: AUDIO_EXTENSIONS }
+  },
+  {
+    key: 'remoteImages', scope: 'global', type: 'boolean', label: 'Show web images',
+    description: 'Load images that messages link from the web. Gloss downloads them itself, without cookies, but the site sees your IP address and when you read the message.'
   },
   {
     key: 'chimeVolume', scope: 'global', type: 'percent', label: 'Chime volume',
