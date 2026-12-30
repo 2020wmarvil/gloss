@@ -1,4 +1,5 @@
 // Agent configurations. A small table so more ACP agents can be added later.
+import { dirname, join } from 'node:path'
 import type { CliKind } from './agentCli'
 import { INCOGNITO_PROMPT } from '../shared/incognito'
 
@@ -82,6 +83,18 @@ const CLAUDE_MESSAGES = [
 ]
 
 /**
+ * The script an ACP adapter package runs as its CLI (its `bin`). Adapters' exports maps
+ * can hide the file (claude-agent-acp exports only its library), but always allow
+ * `package.json`, so the path is taken from there.
+ */
+export function adapterBin(pkg: string): string {
+  const manifest = require.resolve(`${pkg}/package.json`)
+  const { bin } = require(manifest) as { bin: string | Record<string, string> }
+  const script = typeof bin === 'string' ? bin : Object.values(bin)[0]
+  return join(dirname(manifest), script)
+}
+
+/**
  * Claude Code through its ACP adapter (@agentclientprotocol/claude-agent-acp).
  * The adapter is a Node script; we run it with Electron's own Node runtime
  * (ELECTRON_RUN_AS_NODE) so users don't need a separate Node install.
@@ -97,7 +110,7 @@ function claudeAgent(): AgentConfig {
     id: 'claude',
     name: 'Claude Code',
     command: process.execPath,
-    args: [require.resolve('@agentclientprotocol/claude-agent-acp/dist/index.js')],
+    args: [adapterBin('@agentclientprotocol/claude-agent-acp')],
     env: { ELECTRON_RUN_AS_NODE: '1', CLAUDE_CODE_ENABLE_TODO_TOOLS: '1' },
     cli: { kind: 'claude', env: 'CLAUDE_CODE_EXECUTABLE' },
     bypassModeId: 'bypassPermissions',
@@ -137,7 +150,7 @@ function codexAgent(): AgentConfig {
     id: 'codex',
     name: 'Codex',
     command: process.execPath,
-    args: [require.resolve('@agentclientprotocol/codex-acp/dist/index.js')],
+    args: [adapterBin('@agentclientprotocol/codex-acp')],
     // Let explicit Gloss entries override same-named native entries. Otherwise
     // codex-acp filters them out and later edits in Gloss never take effect.
     env: { ELECTRON_RUN_AS_NODE: '1', DISABLE_MCP_CONFIG_FILTERING: 'true' },
