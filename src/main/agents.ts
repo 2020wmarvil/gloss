@@ -35,7 +35,7 @@ export type AgentConfig = {
    */
   sessionMeta?(instructions: string): { new?: Record<string, unknown>; load?: Record<string, unknown> }
   /**
-   * How an incognito session is sealed off from the machine (SPEC → Incognito sessions).
+   * How an incognito session is sealed off from the machine (SPEC → Incognito chats).
    * `meta` turns the session's `_meta` into one with no tools, settings, plugins or system
    * prompt of the agent's own; an agent without it is only asked not to reach the machine.
    * `modeId`: the mode an incognito session starts in (Codex's read-only).

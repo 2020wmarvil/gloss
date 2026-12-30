@@ -19,6 +19,7 @@ import { perforceRange } from '../shared/perforce'
 import { cloneRepo, listRepos } from './github'
 import { createProject, initProject, projectsFolder } from './newProject'
 import { SessionManager } from './sessions'
+import { McpAskChannel } from './mcpAsk'
 import { BADGE_LABEL, BADGE_SIZE, badgePixels } from './badge'
 import { patchArg, SettingsFile } from './settings'
 import { importChime, listChimes, readChime } from './chimes'
@@ -57,6 +58,8 @@ import iconPng from '../../build/icons/256x256.png?asset'
 let mainWindow: BrowserWindow | undefined
 let store: Store | undefined
 let sessions: SessionManager | undefined
+/** MCP servers ask the user through it (SPEC → Questions and approvals → MCP servers asking through Gloss). */
+const mcpAsk = new McpAskChannel((sessionId, ask, signal) => sessions ? sessions.askFromServer(sessionId, ask, signal) : Promise.resolve({ action: 'decline' }))
 let settings: SettingsFile | undefined
 /** The handlers a paired phone may call (SPEC → Remote and mobile). */
 const phoneApi = new PhoneApi()
@@ -1061,7 +1064,7 @@ function registerIpc(manager: SessionManager, settingsFile: SettingsFile): void 
       }
     }
   })
-  /** New session's options (SPEC → Incognito sessions): only `incognito`, a boolean. */
+  /** New session's options (SPEC → Incognito chats): only `incognito`, a boolean. */
   const startOptions = (options: unknown): StartOptions => {
     if (options == null) return {}
     if (typeof options !== 'object') throw new Error('Expected options to be an object')
@@ -1417,8 +1420,10 @@ app.on('second-instance', () => { if (app.isReady()) showGloss() })
 // Windows shows notifications only for an app with an AppUserModelID.
 if (process.platform === 'win32') app.setAppUserModelId(app.isPackaged ? 'app.gloss' : process.execPath)
 
-app.whenReady().then(() => {
+app.whenReady().then(async () => {
   if (!primary) return
+  // Before any session starts, so every session's MCP servers can reach it.
+  await mcpAsk.start().catch((err: unknown) => console.error('[gloss] the MCP ask channel did not start', err))
   // No File/Edit/View/Window menu bar on Windows and Linux. macOS keeps its menu
   // (it lives in the system menu bar, and copy and paste need its Edit menu).
   if (process.platform !== 'darwin') Menu.setApplicationMenu(null)
@@ -1490,6 +1495,7 @@ app.whenReady().then(() => {
         return profileSupport.config(profile)
       })() : getAgentConfig(id)),
     mcpServers: () => settingsFile.state().global.mcpServers,
+    mcpAskEnv: (sessionId) => mcpAsk.env(sessionId),
     autoContinueAtUsageLimit: () => settingsFile.state().global.autoContinueAtUsageLimit === true,
     planUsage: (agentId, cwd) => usage.get(agentId, cwd),
     permissionMode: (cwd) => {
@@ -1568,5 +1574,6 @@ app.on('before-quit', (event) => {
   updates?.dispose()
   pluginLibrary?.close()
   void sessions?.dispose()
+  void mcpAsk.stop()
   store?.close()
 })

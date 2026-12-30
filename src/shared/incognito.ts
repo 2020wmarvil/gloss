@@ -1,4 +1,7 @@
-// Incognito sessions (SPEC → Incognito sessions): sealed off from the user's machine.
+// Incognito chats (SPEC → Incognito chats): sealed off from the user's machine.
+
+/** Incognito is a kind of chat: a project's sessions can't be. */
+export const ONLY_CHATS_INCOGNITO = 'Only chats can be incognito.'
 
 /**
  * The whole system prompt of an incognito session, for an agent that lets Gloss replace its own

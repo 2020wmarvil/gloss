@@ -3233,10 +3233,26 @@ a.status-item {
   color: var(--warn);
 }
 
-/* Incognito (SPEC → Incognito sessions): an icon while off, the accent while on. */
-.status-item.incognito-toggle.on {
+/* Incognito (SPEC → Incognito chats), by Pop out: the icon alone while off, an accent pill while on. */
+.tool-button.icon.incognito-button.on,
+.tool-button.icon.incognito-button.busy {
+  width: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 9px 0 7px;
+  font-size: var(--t-12);
+}
+
+.tool-button.icon.incognito-button.on {
   color: var(--accent);
-  font-weight: 600;
+  background: var(--accent-tint);
+  font-weight: 500;
+}
+
+.tool-button.icon.incognito-button svg {
+  width: 16px;
+  height: 16px;
 }
 
 /* A sidebar row's incognito mark, beside its agent's name. */
@@ -3247,11 +3263,90 @@ a.status-item {
   margin-right: 3px;
 }
 
-/* New session menu: start the next session incognito. */
+/* New chat menu: a switch row, so its state shows at a glance. */
 .menu .new-incognito {
   display: flex;
   align-items: center;
+  gap: 8px;
+  width: 100%;
+}
+
+.menu .new-incognito.on > svg {
+  color: var(--accent);
+}
+
+.switch-track {
+  margin-left: auto;
+  flex: none;
+  width: 28px;
+  height: 16px;
+  border-radius: 999px;
+  background: var(--line-strong);
+  position: relative;
+  transition: background var(--d-fast, 0.15s);
+}
+
+.switch-track::after {
+  content: '';
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: var(--surface);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.25);
+  transition: left var(--d-fast, 0.15s);
+}
+
+.on > .switch-track {
+  background: var(--accent);
+}
+
+.on > .switch-track::after {
+  left: 14px;
+}
+
+/* Chats has no project switcher: its name and vault stand in its place. */
+.chats-heading .switch-names {
+  padding: 6px 8px 6px 10px;
+}
+
+/* The title bar's Code and Chats tabs (SPEC → Title bar). */
+.title-tabs {
+  display: flex;
+  gap: 2px;
+  margin-left: 18px;
+  -webkit-app-region: no-drag;
+}
+
+.title-tabs button {
+  display: flex;
+  align-items: center;
   gap: 6px;
+  height: 26px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: var(--r-md, 7px);
+  background: transparent;
+  color: var(--muted);
+  font-size: var(--t-12);
+}
+
+.title-tabs button:hover {
+  background: var(--hover);
+  color: var(--ink);
+}
+
+.title-tabs button[aria-selected='true'] {
+  background: var(--raised);
+  color: var(--ink);
+  box-shadow: inset 0 0 0 1px var(--line);
+}
+
+.title-tabs svg {
+  width: 13px;
+  height: 13px;
 }
 
 .status-item.queue-count {

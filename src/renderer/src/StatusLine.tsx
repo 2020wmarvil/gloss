@@ -8,7 +8,7 @@ import type { ConfigChoice, MessageQueue, ModelOption, RateLimit, Session, Sessi
 import { errorText } from './errors'
 import { Popover } from './Popover'
 import { UsagePanel } from './UsagePanel'
-import { Check, ChevronDown, Cpu, Gauge, Folder, GitBranch, Hand, HatGlasses, Puzzle, Shield, ShieldAlert, ShieldCheck, SlidersHorizontal } from 'lucide-react'
+import { Check, ChevronDown, Cpu, Gauge, Folder, GitBranch, Hand, Puzzle, Shield, ShieldAlert, ShieldCheck, SlidersHorizontal } from 'lucide-react'
 
 type Props = {
   session: Session
@@ -256,39 +256,6 @@ function ModePicker(props: {
 }
 
 /**
- * Incognito (SPEC → Incognito sessions): labelled while on, an icon while off. Switching
- * restarts the session on the agent, so it waits for the turn to end.
- */
-function IncognitoToggle(props: { session: Session; running: boolean; onError(message: string | null): void }): React.JSX.Element {
-  const on = props.session.incognito === true
-  const [switching, setSwitching] = useState(false)
-  const title = props.running
-    ? 'Stop the turn to switch incognito'
-    : on
-      ? 'Incognito: the agent has no tools, settings or MCP servers and can\'t see your machine. Click to turn off (restarts the session).'
-      : 'Go incognito: restart the session with no tools, settings or MCP servers. What the agent already read stays in the conversation.'
-  return (
-    <button
-      className={`status-item status-button incognito-toggle${on ? ' on' : ''}`}
-      aria-pressed={on}
-      aria-label={on ? 'Incognito' : 'Go incognito'}
-      title={title}
-      disabled={props.running || switching}
-      onClick={() => {
-        props.onError(null)
-        setSwitching(true)
-        window.gloss.sessions.setIncognito(props.session.id, !on)
-          .catch((err: unknown) => props.onError(errorText(err)))
-          .finally(() => setSwitching(false))
-      }}
-    >
-      <HatGlasses className="status-icon" aria-hidden />
-      {switching ? (on ? 'Leaving incognito…' : 'Going incognito…') : on && 'Incognito'}
-    </button>
-  )
-}
-
-/**
  * Removes trailing items that don't fit a single row. Clipping would cut off
  * popovers; invisible wrapped rows would still enlarge the scrollable footer.
  */
@@ -430,7 +397,6 @@ export function StatusLine(props: Props): React.JSX.Element {
             }}
           />
         )}
-        {!session.forkOf && <IncognitoToggle session={session} running={props.running} onError={setChoiceError} />}
 
         {(live.commands.length > 0 || hasMcpCommand) && (
           <Popover

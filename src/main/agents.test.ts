@@ -55,7 +55,7 @@ describe('agentEnv', () => {
     expect(getAgentConfig('antigravity').sessionMeta?.(AGENT_INSTRUCTIONS)).toEqual({ new: antigravity, load: antigravity })
   })
 
-  it("seals off an incognito Claude session: a plain prompt, no tools, settings, plugins or MCP config (SPEC → Incognito sessions)", () => {
+  it("seals off an incognito Claude session: a plain prompt, no tools, settings, plugins or MCP config (SPEC → Incognito chats)", () => {
     const claude = getAgentConfig('claude')
     // What Gloss's plugins add (SPEC → Plugins) goes too.
     const meta = { ...claude.sessionMeta!(AGENT_INSTRUCTIONS).new!, claudeCode: { emitRawSDKMessages: [], options: { plugins: [{ type: 'local', path: '/p' }] } } }

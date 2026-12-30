@@ -36,7 +36,7 @@ import type {
 } from '../shared/types'
 import { canFork, canRewind, type RewindPoint } from '../shared/composer'
 import { CHAT_INSTRUCTIONS, CHATS_NAME, NEW_CHAT_TITLE, NO_SECOND_BRAIN } from '../shared/chats'
-import { INCOGNITO_NOTICE } from '../shared/incognito'
+import { INCOGNITO_NOTICE, ONLY_CHATS_INCOGNITO } from '../shared/incognito'
 import { AGENT_INSTRUCTIONS, FORK_NOTE, FORK_SUMMARY_LABEL, FORK_SUMMARY_PROMPT, forkWireText, pinAnchor, wireText, withForkSummary, withPins } from '../shared/wire'
 import {
   findingsBlocks,
@@ -52,6 +52,7 @@ import {
   type ReviewRefs
 } from '../shared/review'
 import type { McpServer } from '../shared/mcp'
+import type { McpAsk, McpAskAnswer } from './mcpAsk'
 import type { PermissionModeSetting } from '../shared/settings'
 import { answerError, questionFields, type PermissionChoice, type RequestAnswer, type UserRequest } from '../shared/requests'
 import { AgentConnection, isAuthRequired, isResourceNotFound, isSessionInUse, type AgentHandlers, type ClaudeMessageNotification, type SteerOutcome } from './acp'
@@ -88,6 +89,8 @@ export type SessionManagerDeps = {
   runInTerminal: TerminalRunner
   now?(): number
   mcpServers?(cwd: string): McpServer[]
+  /** Variables that let a session's stdio MCP servers ask the user through Gloss (see McpAskChannel). */
+  mcpAskEnv?(sessionId: string): { name: string; value: string }[]
   /** The permission mode new sessions in `cwd` start in (SPEC → Permission modes); bypass by default. */
   permissionMode?(cwd: string): PermissionModeSetting
   /** Git for review sessions; the real one by default. */
@@ -496,14 +499,14 @@ export class SessionManager {
     // An incognito session doesn't get the chat instructions: they send the agent to the vault.
     const extra = kind === 'review' ? REVIEW_INSTRUCTIONS : kind === 'chat' && !incognito ? CHAT_INSTRUCTIONS : null
     const seal = incognito ? config.incognito?.meta : undefined
-    // An agent that can't be sealed off is asked not to reach the machine (SPEC → Incognito sessions).
+    // An agent that can't be sealed off is asked not to reach the machine (SPEC → Incognito chats).
     const notice = incognito && !seal ? INCOGNITO_NOTICE : null
     const instructions = [AGENT_INSTRUCTIONS, extra, notice].filter((t) => t !== null).join('\n')
     const meta = config.sessionMeta?.(instructions)[request]
     return seal ? seal(meta ?? {}, instructions) : meta
   }
 
-  /** Whether the session is incognito: a fork thread's session is when its parent is (SPEC → Incognito sessions). */
+  /** Whether the session is incognito: a fork thread's session is when its parent is (SPEC → Incognito chats). */
   private incognito(session: Session): boolean {
     const own = session.forkOf ? this.deps.store.getSession(session.forkOf.sessionId) : session
     return own?.incognito === true
@@ -544,9 +547,17 @@ export class SessionManager {
     return this.deps.git ?? GIT
   }
 
-  /** An incognito session gets none (SPEC → Incognito sessions). */
-  private mcpServers(cwd: string, incognito = false): McpServer[] {
-    return incognito ? [] : this.deps.mcpServers?.(cwd) ?? []
+  /**
+   * The session's MCP servers. An incognito session gets none (SPEC → Incognito chats). Stdio
+   * servers also get the session's variables for asking the user through Gloss.
+   */
+  private mcpServers(sessionId: string, cwd: string, incognito = false): McpServer[] {
+    if (incognito) return []
+    const servers = this.deps.mcpServers?.(cwd) ?? []
+    const ask = this.deps.mcpAskEnv?.(sessionId) ?? []
+    if (!ask.length) return servers
+    const names = new Set(ask.map((v) => v.name))
+    return servers.map((s) => 'type' in s ? s : { ...s, env: [...s.env.filter((v) => !names.has(v.name)), ...ask] })
   }
 
   private handlers(agentId: string): AgentHandlers {
@@ -798,6 +809,7 @@ export class SessionManager {
   startSession(cwd: string, agentId: string, worktree?: { project: string; branch: string | null }, options: StartOptions = {}): Session {
     // A chat works in the vault and is listed under Chats.
     if (!worktree && this.isChats(cwd)) return this.startSessionAt(this.chatVault(), agentId, options, cwd)
+    if (options.incognito) throw new Error(ONLY_CHATS_INCOGNITO)
     return this.startSessionAt(cwd, agentId, options, worktree?.project, worktree)
   }
 
@@ -812,7 +824,7 @@ export class SessionManager {
     }
     this.deps.store.insertSession(session)
     this.deps.store.addProject(project ?? cwd, this.now())
-    // An incognito session isn't told about the machine (SPEC → Incognito sessions).
+    // An incognito session isn't told about the machine (SPEC → Incognito chats).
     if (worktree && !options.incognito) this.runtime(id).worktreeNote = worktreeNote(cwd, worktree.branch, worktree.project)
     this.deps.emit({ type: 'session', session })
     void this.resume(id)
@@ -821,7 +833,8 @@ export class SessionManager {
 
   /** `review`: a review session (SPEC → Review sessions), with its title. It starts as a draft. */
   async createSession(cwd: string, agentId: string, review?: ReviewRange & { title: string }, project?: string): Promise<Session> {
-    const servers = this.mcpServers(cwd)
+    const id = randomUUID()
+    const servers = this.mcpServers(id, cwd)
     let conn!: AgentConnection
     let mode!: ModeState
     const res = await this.withAgent(agentId, async (c) => {
@@ -831,7 +844,7 @@ export class SessionManager {
       return created
     })
     const session: Session = {
-      id: randomUUID(),
+      id,
       agentId,
       acpSessionId: res.sessionId,
       cwd,
@@ -1252,14 +1265,16 @@ export class SessionManager {
   }
 
   /**
-   * Turns incognito on or off (SPEC → Incognito sessions) and restarts the session on the agent,
+   * Turns a chat's incognito on or off (SPEC → Incognito chats) and restarts it on the agent,
    * which takes it with its new tools, instructions and MCP servers. The conversation stays,
    * and so does what the agent read before: turning it on doesn't make the agent forget.
+   * Turning it off works anywhere, for a session made incognito before only chats could be.
    */
   async setIncognito(id: string, on: boolean): Promise<Session> {
     const session = this.session(id)
     if (session.forkOf) throw new Error("A fork thread is incognito when its session is.")
     if ((session.incognito === true) === on) return session
+    if (on && !(session.project && this.isChats(session.project))) throw new Error(ONLY_CHATS_INCOGNITO)
     const rt = this.runtime(id)
     await rt.attaching?.promise.catch(() => {})
     if (rt.turn || rt.rewinding || rt.resetting) throw new Error('The agent is working. Stop the turn before switching incognito.')
@@ -1343,7 +1358,7 @@ export class SessionManager {
 
   private async doClearSession(id: string): Promise<void> {
     let session = this.session(id)
-    const servers = this.mcpServers(session.cwd, this.incognito(session))
+    const servers = this.mcpServers(id, session.cwd, this.incognito(session))
     const rt = this.runtime(id)
     if (rt.rewinding) throw new Error('Wait for conversation reset or rewind to finish.')
     if (rt.turn) throw new Error('Cancel the running turn before clearing the session.')
@@ -1487,7 +1502,7 @@ export class SessionManager {
       const prompt = before.findLastIndex((m) => m.role === 'user' && !m.steered)
       if (prompt < 0) return null
       const item = before.slice(prompt + 1).findLast((m) => m.role === 'agent' && m.acpMessageId)?.acpMessageId ?? before[prompt].acpMessageId
-      return item ? () => conn.forkSession(session.acpSessionId, session.cwd, item, this.mcpServers(session.cwd, this.incognito(session)), this.sessionMeta(session.agentId, 'load', this.instructionKind(session), this.incognito(session))) : undefined
+      return item ? () => conn.forkSession(session.acpSessionId, session.cwd, item, this.mcpServers(id, session.cwd, this.incognito(session)), this.sessionMeta(session.agentId, 'load', this.instructionKind(session), this.incognito(session))) : undefined
     }
     let point = forkPoint()
     if (point === undefined) {
@@ -1627,6 +1642,7 @@ export class SessionManager {
    */
   async startWorktreeSession(project: string, agentId: string, options: StartOptions = {}): Promise<Session> {
     this.refuseChats(project, 'Chats have no worktrees.')
+    if (options.incognito) throw new Error(ONLY_CHATS_INCOGNITO)
     if (this.deps.versionControl?.(project) === 'perforce') throw new Error('Worktrees require Git.')
     this.deps.getAgentConfig(agentId)
     const settings = this.deps.worktreeSettings?.(project) ?? {}
@@ -1945,11 +1961,12 @@ export class SessionManager {
     const rt = this.runtime(sessionId)
     if (rt.rewinding || rt.resetting) throw new Error('Wait for conversation reset or rewind to finish.')
 
+    const forkSessionId = randomUUID()
     const forkId = await this.withAgent(session.agentId, async (conn) => {
       if (rt.attachedTo !== conn) await this.attach(sessionId, conn)
       session = this.session(sessionId)
       if (session.acpSessionId.startsWith('gloss-')) throw new Error(`${name} has nothing to fork yet.`)
-      return conn.forkSession(session.acpSessionId, session.cwd, null, this.mcpServers(session.cwd, this.incognito(session)), this.sessionMeta(session.agentId, 'load', this.instructionKind(session), this.incognito(session)))
+      return conn.forkSession(session.acpSessionId, session.cwd, null, this.mcpServers(forkSessionId, session.cwd, this.incognito(session)), this.sessionMeta(session.agentId, 'load', this.instructionKind(session), this.incognito(session)))
     })
     const again = this.threadOn(sessionId, anchorMessageId, anchor)
     if (!this.deps.store.getSession(sessionId) || again) {
@@ -1959,7 +1976,7 @@ export class SessionManager {
     }
     const thread: Thread = { id: randomUUID(), sessionId, anchorMessageId, anchor, createdAt: this.now() }
     const fork: Session = {
-      id: randomUUID(),
+      id: forkSessionId,
       agentId: session.agentId,
       acpSessionId: forkId,
       cwd: session.cwd,
@@ -2054,7 +2071,7 @@ export class SessionManager {
     if (rt.attaching?.conn === conn) return rt.attaching.promise
     if (rt.attachedTo === conn) {
       const session = this.session(sessionId)
-      const servers = this.mcpServers(session.cwd, this.incognito(session))
+      const servers = this.mcpServers(sessionId, session.cwd, this.incognito(session))
       if (rt.mcpFingerprint !== JSON.stringify(servers) && (!rt.turn || rt.turn.unsent) && rt.jobs.size === 0) {
         conn.validateMcp(servers)
         if (!conn.canCloseSessions || !conn.canLoadSession) {
@@ -2078,7 +2095,7 @@ export class SessionManager {
   private async doAttach(sessionId: string, conn: AgentConnection): Promise<string> {
     const rt = this.runtime(sessionId)
     const session = this.session(sessionId)
-    const servers = this.mcpServers(session.cwd, this.incognito(session))
+    const servers = this.mcpServers(sessionId, session.cwd, this.incognito(session))
     conn.validateMcp(servers)
     if (session.acpSessionId.startsWith('gloss-new:')) return this.replaceAgentSession(sessionId, conn, false)
     if (session.acpSessionId.startsWith('gloss-rewind:')) return this.replaceAgentSession(sessionId, conn, false)
@@ -2134,7 +2151,7 @@ export class SessionManager {
   private async replaceAgentSession(sessionId: string, conn: AgentConnection, notice: boolean): Promise<string> {
     const rt = this.runtime(sessionId)
     let session = this.session(sessionId)
-    const servers = this.mcpServers(session.cwd, this.incognito(session))
+    const servers = this.mcpServers(sessionId, session.cwd, this.incognito(session))
     const res = await conn.newSession(session.cwd, this.sessionMeta(session.agentId, 'new', this.instructionKind(session), this.incognito(session)), servers)
     const mode = await this.applyMode(session.agentId, session.cwd, session, conn, res.sessionId, res.modes, this.incognito(session))
     // Deleting a conversation while startup is pending must not bring it back.
@@ -2377,7 +2394,7 @@ export class SessionManager {
     const bypass = offered(bypassId) ? bypassId : null
     // An incognito session of an agent that keeps its tools starts in its read-only mode, if it has
     // one, else in whatever it starts in, and Gloss doesn't approve for it. Its saved mode is kept
-    // for when incognito is turned off (SPEC → Incognito sessions).
+    // for when incognito is turned off (SPEC → Incognito chats).
     const unsealed = incognito && !config.incognito?.meta
     // Without a bypass mode, an agent may name the mode bypass means for it (Antigravity's Auto).
     const start = !bypass && offered(config.startModeId) ? config.startModeId : null
@@ -3714,32 +3731,41 @@ export class SessionManager {
       : { outcome: { outcome: 'cancelled' } }
   }
 
-  /**
-   * Shows the agent's question (a form elicitation) and waits for the user's answer. URL elicitations aren't supported.
-   * A confirmation marked with `x-gloss-confirmation` is answered with its allow value when Gloss auto-approves for the session.
-   */
+  /** Shows the agent's question (a form elicitation) and waits for the user's answer. URL elicitations aren't supported. */
   private async onElicitation(req: acp.CreateElicitationRequest, signal: AbortSignal): Promise<acp.CreateElicitationResponse> {
     const acpSessionId = 'sessionId' in req && typeof req.sessionId === 'string' ? req.sessionId : undefined
     const sub = acpSessionId ? this.subagentSessions.get(acpSessionId) : undefined
     const sessionId = sub?.sessionId ?? (acpSessionId ? this.byAcpId.get(acpSessionId) : undefined)
-    const rt = sessionId ? this.runtimes.get(sessionId) : undefined
-    if (req.mode !== 'form' || !sessionId || !rt || !('requestedSchema' in req)) {
+    if (req.mode !== 'form' || !sessionId || !this.runtimes.has(sessionId) || !('requestedSchema' in req)) {
       console.warn(`[gloss] declined an elicitation Gloss can't show (mode ${String(req.mode)})`)
       return { action: 'decline' }
     }
     const toolCallId = 'toolCallId' in req && typeof req.toolCallId === 'string' ? req.toolCallId : undefined
     const known = toolCallId ? this.deps.store.getToolCall(sessionId, toolCallId) : undefined
-    const threadId = known?.threadId ?? this.subagentThread(sessionId, sub)
-    const confirmation = rt.live.autoApprove ? confirmationMarker(req) : null
-    if (confirmation) {
-      this.notice(sessionId, threadId !== undefined ? threadId : (rt.turn?.threadId ?? null), `Auto-approved: ${req.message}`)
-      return { action: 'accept', content: { [confirmation.field]: confirmation.allow } }
-    }
     const answer = await this.ask(sessionId, signal, {
       kind: 'question',
       message: req.message,
       fields: questionFields(req.requestedSchema)
-    }, threadId)
+    }, known?.threadId ?? this.subagentThread(sessionId, sub))
+    if (answer?.kind !== 'question') return { action: 'cancel' }
+    return answer.action === 'accept' ? { action: 'accept', content: answer.content } : { action: answer.action }
+  }
+
+  /**
+   * An MCP server of the session asks the user through Gloss, not through the agent
+   * (SPEC → Questions and approvals → MCP servers asking through Gloss). A confirmation is
+   * answered with its allow value when Gloss auto-approves for the session; anything else is
+   * shown in the running turn's thread, as the agent's questions are.
+   */
+  async askFromServer(sessionId: string, req: McpAsk, signal: AbortSignal): Promise<McpAskAnswer> {
+    const rt = this.runtimes.get(sessionId)
+    if (!rt || !this.deps.store.getSession(sessionId)) return { action: 'decline' }
+    const confirmation = req.confirmation && validConfirmation(req.requestedSchema, req.confirmation)
+    if (confirmation && rt.live.autoApprove) {
+      this.notice(sessionId, rt.turn?.threadId ?? null, `Auto-approved: ${req.message}`)
+      return { action: 'accept', content: { [confirmation.field]: confirmation.allow } }
+    }
+    const answer = await this.ask(sessionId, signal, { kind: 'question', message: req.message, fields: questionFields(req.requestedSchema) }, undefined)
     if (answer?.kind !== 'question') return { action: 'cancel' }
     return answer.action === 'accept' ? { action: 'accept', content: answer.content } : { action: answer.action }
   }
@@ -3817,31 +3843,20 @@ type DistributiveOmit<T, K extends PropertyKey> = T extends unknown ? Omit<T, K>
  * allow option, the answer is `cancelled`.
  */
 /**
- * A confirmation an MCP server marked as one Gloss may answer in the session's permission state:
- * `x-gloss-confirmation: { field, allow }` in the request's `_meta` or in `requestedSchema._meta`,
- * where `field` is a string property of the form and `allow` the value that allows this one call
- * (SPEC → Questions and approvals). Both places, as each agent keeps only one: Codex passes on the
- * request's `_meta`, Claude the schema's (and the ACP SDK drops any other unknown key of the schema).
+ * The confirmation an MCP server asked with, if it fits the form: `field` is a string property
+ * and, when the property lists its values, `allow` is one of them.
  */
-export function confirmationMarker(req: { _meta?: unknown; requestedSchema?: unknown }): { field: string; allow: string } | null {
-  const schema = req.requestedSchema
+export function validConfirmation(schema: unknown, c: { field: string; allow: string }): { field: string; allow: string } | null {
   if (typeof schema !== 'object' || schema === null) return null
   const { properties } = schema as { properties?: unknown }
-  if (typeof properties !== 'object' || properties === null) return null
-  const marked = (meta: unknown): { field?: unknown; allow?: unknown } | undefined => {
-    const m = typeof meta === 'object' && meta !== null ? (meta as Record<string, unknown>)['x-gloss-confirmation'] : undefined
-    return typeof m === 'object' && m !== null ? m : undefined
-  }
-  const marker = marked(req._meta) ?? marked((schema as { _meta?: unknown })._meta)
-  if (!marker || typeof marker.field !== 'string' || typeof marker.allow !== 'string') return null
-  if (!Object.hasOwn(properties, marker.field)) return null
-  const prop = (properties as Record<string, unknown>)[marker.field] as { type?: unknown; enum?: unknown; oneOf?: unknown } | undefined
+  if (typeof properties !== 'object' || properties === null || !Object.hasOwn(properties, c.field)) return null
+  const prop = (properties as Record<string, unknown>)[c.field] as { type?: unknown; enum?: unknown; oneOf?: unknown } | undefined
   if (typeof prop !== 'object' || prop === null || prop.type !== 'string') return null
   const values = Array.isArray(prop.enum) ? prop.enum
     : Array.isArray(prop.oneOf) ? prop.oneOf.map((o: unknown) => (o as { const?: unknown } | null)?.const)
     : null
-  if (values && !values.includes(marker.allow)) return null
-  return { field: marker.field, allow: marker.allow }
+  if (values && !values.includes(c.allow)) return null
+  return { field: c.field, allow: c.allow }
 }
 
 function autoApproval(req: acp.RequestPermissionRequest): acp.RequestPermissionResponse {

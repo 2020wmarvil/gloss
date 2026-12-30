@@ -258,7 +258,7 @@ const MIGRATIONS: (string | ((db: DatabaseSync) => void))[] = [
       update.run(JSON.stringify(withoutImageData(attachments)), r.id as string)
     }
   },
-  // An incognito session: sealed off from the machine (SPEC → Incognito sessions).
+  // An incognito session: sealed off from the machine (SPEC → Incognito chats).
   (db) => {
     if (!db.prepare('PRAGMA table_info(sessions)').all().some((c) => c.name === 'incognito')) db.exec('ALTER TABLE sessions ADD COLUMN incognito INTEGER')
   }

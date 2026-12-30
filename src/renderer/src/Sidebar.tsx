@@ -7,7 +7,7 @@ import { projectOf } from '@shared/worktree'
 import type { SessionOrder } from '@shared/settings'
 import type { AgentInfo, AgentSession, Project, RateLimit, ScheduledContinue, Session, StartOptions } from '@shared/types'
 import { formatReset } from './StatusLine'
-import { AppWindow, Check, ChevronDown, ChevronRight, ChevronsUpDown, CircleAlert, Ellipsis, Folder, FolderGit2, GitBranch, GitCompare, HatGlasses, Info, List, Package, PanelLeft, Plus, RotateCcw, Search, Settings, Star, X } from 'lucide-react'
+import { AppWindow, ChevronDown, ChevronRight, ChevronsUpDown, CircleAlert, Ellipsis, Folder, FolderGit2, GitBranch, GitCompare, HatGlasses, Info, List, Package, PanelLeft, Plus, RotateCcw, Search, Settings, Star, X } from 'lucide-react'
 import { folderName } from '@shared/paths'
 import { NO_SECOND_BRAIN } from '@shared/chats'
 
@@ -61,7 +61,7 @@ type Props = {
   onNewProject(): void
   onDeleteProject(path: string): void
   onSelect(id: string): void
-  /** Starts a session with the given agent and place, or the defaults (SPEC → Worktrees), incognito if asked (SPEC → Incognito sessions). */
+  /** Starts a session with the given agent and place, or the defaults (SPEC → Worktrees), incognito if asked (SPEC → Incognito chats). */
   onNew(agentId?: string, place?: string, options?: StartOptions): void
   /** Where New session starts in this project: `folder`, `worktree` (a new one) or an existing worktree's path. */
   place: string
@@ -199,7 +199,7 @@ export function Sidebar(props: Props): React.JSX.Element {
 
   function start(): void {
     setAgentMenuOpen(false)
-    props.onNew(pickAgent, pickPlace, pickIncognito ? { incognito: true } : undefined)
+    props.onNew(pickAgent, pickPlace, chats && pickIncognito ? { incognito: true } : undefined)
   }
 
   const existing = props.place !== 'folder' && props.place !== 'worktree' ? props.place : null
@@ -228,6 +228,8 @@ export function Sidebar(props: Props): React.JSX.Element {
   /** The Chats project (SPEC → Chats): New chat, agents only, no worktrees. */
   const chats = project?.chats
   const noVault = !!chats && !chats.vault
+  /** The switcher's projects: Chats isn't one of them (SPEC → Chats). */
+  const codeProjects = props.projects.filter((p) => !p.chats)
   const agentName = (id: string): string => props.agents.find((a) => a.id === id)?.name ?? id
   const defaultName = agentName(props.defaultAgent)
   const sessions = project ? props.sessions.filter((s) => sameFolder(projectOf(s), project.path)) : []
@@ -375,6 +377,15 @@ export function Sidebar(props: Props): React.JSX.Element {
   return (
     <nav className="sidebar" style={props.width === null ? undefined : { flexBasis: props.width }}>
       <div className="sidebar-top">
+        {/* Chats is its own place, picked in the title bar, so it has no project switcher (SPEC → Chats). */}
+        {chats ? (
+          <div className="switcher chats-heading" title={chats.vault ?? NO_SECOND_BRAIN}>
+            <span className="switch-names">
+              <b>Chats</b>
+              <span className="switch-where">{project?.where}</span>
+            </span>
+          </div>
+        ) : (
         <div className="switcher">
           <button
             className="switch-button"
@@ -396,7 +407,7 @@ export function Sidebar(props: Props): React.JSX.Element {
           </button>
           {switcherOpen && (
             <div className="menu project-menu" role="menu">
-              {props.projects.map((p) => (
+              {codeProjects.map((p) => (
                 <div key={p.path} className="project-item">
                   <button
                     role="menuitem"
@@ -409,7 +420,7 @@ export function Sidebar(props: Props): React.JSX.Element {
                       {projectBadges(p)}
                     </b>
                   </button>
-                  {!p.chats && <button
+                  <button
                     className="project-delete"
                     aria-label={`Delete ${p.name}`}
                     title="Delete project"
@@ -422,10 +433,10 @@ export function Sidebar(props: Props): React.JSX.Element {
                     }}
                   >
                     <X />
-                  </button>}
+                  </button>
                 </div>
               ))}
-              {props.projects.length > 0 && <hr />}
+              {codeProjects.length > 0 && <hr />}
               <button role="menuitem" onClick={props.onOpenProject}>
                 Open project…
               </button>
@@ -438,6 +449,7 @@ export function Sidebar(props: Props): React.JSX.Element {
             </div>
           )}
         </div>
+        )}
         <button className="icon-button sidebar-collapse" onClick={props.onCollapse} aria-label="Hide sidebar" title="Hide sidebar">
           <PanelLeft />
         </button>
@@ -578,23 +590,26 @@ Click to retry.`}
                 </div>
               ))}
               </div>
-              <hr />
-              <button
-                className={`new-incognito${pickIncognito ? ' picked' : ''}`}
-                role="menuitemcheckbox"
-                aria-checked={pickIncognito}
-                title={pickAgent === 'claude'
-                  ? 'No tools, settings, CLAUDE.md or MCP servers: the agent can\'t see or change anything on this computer'
-                  : 'No MCP servers, a read-only mode where the agent has one, and the agent is asked not to use its tools. Only Claude Code can be fully sealed off.'}
-                onClick={() => setPickIncognito((on) => !on)}
-              >
-                <HatGlasses />
-                Incognito
-                {pickIncognito && <Check className="menu-link-end" />}
-              </button>
+              {/* Only chats can be incognito (SPEC → Incognito chats). */}
+              {chats && <>
+                <hr />
+                <button
+                  className={`new-incognito${pickIncognito ? ' on' : ''}`}
+                  role="menuitemcheckbox"
+                  aria-checked={pickIncognito}
+                  title={pickAgent === 'claude'
+                    ? 'No tools, files, settings or MCP servers. Starts from a blank slate.'
+                    : 'No MCP servers and a read-only mode where the agent has one, but it keeps its tools. Only Claude Code can be fully sealed off.'}
+                  onClick={() => setPickIncognito((on) => !on)}
+                >
+                  <HatGlasses />
+                  Incognito
+                  <span className="switch-track" aria-hidden />
+                </button>
+              </>}
               <div className="new-start">
                 <button className="primary" onClick={start} disabled={props.agents.find((a) => a.id === pickAgent)?.available === false}>
-                  {pickIncognito ? (chats ? 'Start incognito chat' : `Start incognito in ${placeName(pickPlace)}`) : chats ? 'Start chat' : `Start in ${placeName(pickPlace)}`}
+                  {chats ? 'Start chat' : `Start in ${placeName(pickPlace)}`}
                 </button>
               </div>
             </div>

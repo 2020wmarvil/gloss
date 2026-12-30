@@ -376,7 +376,7 @@ export type GlossApi = {
     setMode(id: string, modeId: string): Promise<void>
     /** Turns Gloss's own approval of permission requests on or off (agents without a bypass mode). */
     setAutoApprove(id: string, on: boolean): Promise<void>
-    /** Turns incognito on or off, restarting the session on the agent (SPEC → Incognito sessions). */
+    /** Turns incognito on or off, restarting the session on the agent (SPEC → Incognito chats). */
     setIncognito(id: string, on: boolean): Promise<Session>
     /** Copies the session (or one thread) as markdown to the clipboard. */
     copyMarkdown(id: string, threadId: string | null): Promise<void>
