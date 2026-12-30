@@ -23,9 +23,9 @@ describe('Remote markdown images', () => {
     server = createServer((_req, res) => { hits++; res.end() })
     await new Promise<void>((resolve) => server!.listen(0, '127.0.0.1', resolve))
     const port = (server.address() as { port: number }).port
-    await expect(readRemoteImage(new URL(`http://127.0.0.1:${port}/a.png`))).rejects.toThrow('local or private')
-    await expect(readRemoteImage(new URL(`http://localhost:${port}/b.png`))).rejects.toThrow('local or private')
-    await expect(readMarkdownImage(`http://[::1]:${port}/c.png`, undefined, true)).rejects.toThrow('local or private')
+    await expect(readRemoteImage(new URL(`http://127.0.0.1:${port}/a.png`))).rejects.toThrow('local network')
+    await expect(readRemoteImage(new URL(`http://localhost:${port}/b.png`))).rejects.toThrow('local network')
+    await expect(readMarkdownImage(`http://[::1]:${port}/c.png`, undefined, true)).rejects.toThrow('local network')
     expect(hits).toBe(0)
   })
 })

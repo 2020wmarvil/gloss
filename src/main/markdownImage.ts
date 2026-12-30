@@ -1,6 +1,6 @@
 import { open } from 'node:fs/promises'
 import { isAbsolute, resolve } from 'node:path'
-import { imageLink } from '../shared/imageLink'
+import { imageLink, WEB_IMAGES_OFF } from '../shared/imageLink'
 import { readRemoteImage, remoteImageUrl } from './remoteImage'
 
 const MAX_BYTES = 20 * 1024 * 1024
@@ -21,7 +21,7 @@ export function imageMime(data: Buffer): string | null {
 export async function readMarkdownImage(src: string, cwd?: string, remote = false): Promise<string> {
   const url = remoteImageUrl(src)
   if (url) {
-    if (!remote) throw new Error('Remote images are off. Turn them on in Settings > General.')
+    if (!remote) throw new Error(WEB_IMAGES_OFF)
     return readRemoteImage(url)
   }
   const path = imageLink(src)

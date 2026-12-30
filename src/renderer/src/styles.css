@@ -2396,6 +2396,11 @@ button.settings-button.update-button:hover:not(:disabled) {
   color: var(--muted);
 }
 
+/* A paragraph left empty by an image that isn't shown (one on the local network). */
+.md p:empty {
+  display: none;
+}
+
 /* Composer */
 
 .shell-status {

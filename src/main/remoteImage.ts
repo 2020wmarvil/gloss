@@ -5,6 +5,7 @@ import { lookup as dnsLookup, type LookupAddress } from 'node:dns'
 import { request as httpRequest, type IncomingMessage } from 'node:http'
 import { request as httpsRequest } from 'node:https'
 import { isIP, type LookupFunction } from 'node:net'
+import { PRIVATE_NETWORK_IMAGE } from '../shared/imageLink'
 import { imageMime } from './markdownImage'
 
 const MAX_BYTES = 20 * 1024 * 1024
@@ -37,7 +38,7 @@ const publicLookup: LookupFunction = (hostname, options, callback) => {
   dnsLookup(hostname, { ...options, all: true }, (error, addresses: LookupAddress[]) => {
     if (error) return callback(error, '', 0)
     const allowed = addresses.filter((a) => !isPrivateAddress(a.address))
-    if (!allowed.length) return callback(new Error('Remote images on local or private networks are not loaded.'), '', 0)
+    if (!allowed.length) return callback(new Error(PRIVATE_NETWORK_IMAGE), '', 0)
     if (options.all) return (callback as unknown as (e: null, a: LookupAddress[]) => void)(null, allowed)
     callback(null, allowed[0].address, allowed[0].family)
   })
@@ -45,7 +46,7 @@ const publicLookup: LookupFunction = (hostname, options, callback) => {
 
 function get(url: URL): Promise<IncomingMessage> {
   if (isIP(url.hostname.replace(/^\[|\]$/g, '')) && isPrivateAddress(url.hostname.replace(/^\[|\]$/g, ''))) {
-    return Promise.reject(new Error('Remote images on local or private networks are not loaded.'))
+    return Promise.reject(new Error(PRIVATE_NETWORK_IMAGE))
   }
   return new Promise((resolve, reject) => {
     const request = (url.protocol === 'https:' ? httpsRequest : httpRequest)(url, {

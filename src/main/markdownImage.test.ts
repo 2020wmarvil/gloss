@@ -22,7 +22,7 @@ describe('Markdown images', () => {
 
   it('rejects remote paths, nonimages, directories, and oversized files', async () => {
     directory = await mkdtemp(join(tmpdir(), 'gloss-images-'))
-    await expect(readMarkdownImage('https://example.com/qr.png', directory)).rejects.toThrow('Remote images are off')
+    await expect(readMarkdownImage('https://example.com/qr.png', directory)).rejects.toThrow('Web images are off')
     for (const src of ['file://server/share/qr.png', '//server/qr.png', 'data:image/png;base64,test']) {
       await expect(readMarkdownImage(src, directory)).rejects.toThrow('local image path')
     }
