@@ -1,0 +1,13 @@
+diff --git a/node_modules/@agentclientprotocol/codex-acp/dist/index.js b/node_modules/@agentclientprotocol/codex-acp/dist/index.js
+index a0c6624..089b5c8 100644
+--- a/node_modules/@agentclientprotocol/codex-acp/dist/index.js
++++ b/node_modules/@agentclientprotocol/codex-acp/dist/index.js
+@@ -28836,7 +28836,7 @@ function startCodexConnection(codexPath, env, appServerStartupArgs = ["app-serve
+ }
+ function spawnCodexProcess(codexPath, args, env) {
+   if (codexPath) {
+-    return process.platform === "win32" ? (0, import_cross_spawn.default)(codexPath, args, { env }) : spawn(codexPath, args, { env });
++    return process.platform === "win32" ? (0, import_cross_spawn.default)(codexPath, args, { env, windowsHide: true }) : spawn(codexPath, args, { env });
+   }
+   const bundledCodexPath = require2.resolve("@openai/codex/bin/codex.js");
+   return spawn(process.execPath, [bundledCodexPath, ...args], { env });

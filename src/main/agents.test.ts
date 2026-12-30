@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import { AGENT_INSTRUCTIONS } from '../shared/wire'
 import { INCOGNITO_PROMPT } from '../shared/incognito'
-import { agentEnv, getAgentConfig, listAgents, type AgentConfig } from './agents'
+import { existsSync } from 'node:fs'
+import { adapterBin, agentEnv, getAgentConfig, listAgents, type AgentConfig } from './agents'
 
 const config: AgentConfig = {
   id: 'test',
@@ -15,7 +16,7 @@ describe('agentEnv', () => {
   it('launches the bundled Codex adapter', () => {
     const codex = getAgentConfig('codex')
     expect(codex.command).toBe(process.execPath)
-    expect(codex.args).toEqual([require.resolve('@agentclientprotocol/codex-acp/dist/index.js')])
+    expect(codex.args).toEqual([adapterBin('@agentclientprotocol/codex-acp')])
     expect(codex.bypassModeId).toBe('agent-full-access')
     expect(agentEnv(codex, {})).toEqual({ ELECTRON_RUN_AS_NODE: '1', DISABLE_MCP_CONFIG_FILTERING: 'true' })
     expect(listAgents()).toEqual([
@@ -24,6 +25,14 @@ describe('agentEnv', () => {
       { id: 'antigravity', name: 'Antigravity' },
       { id: 'opencode', name: 'OpenCode' }
     ])
+  })
+
+  it("finds each bundled adapter's CLI script, even behind an exports map", () => {
+    for (const id of ['claude', 'codex']) {
+      const [script] = getAgentConfig(id).args
+      expect(script).toMatch(/dist[\\/]index\.js$/)
+      expect(existsSync(script)).toBe(true)
+    }
   })
 
   it("adds the agent's environment to the inherited one", () => {
