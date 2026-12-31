@@ -49,7 +49,7 @@ export function makeApi(t: ApiTransport): GlossApi {
       list: () => invoke(IPC.projectsList),
       open: () => invoke(IPC.projectsOpen),
       agentSessions: (path, agentId, signIn) => invoke(IPC.projectsAgentSessions, path, agentId, signIn === true),
-      delete: (path) => invoke(IPC.projectsDelete, path),
+      delete: (path, options) => invoke(IPC.projectsDelete, path, options ?? {}),
       githubRepos: () => invoke(IPC.projectsGithubRepos),
       clone: (repo) => invoke(IPC.projectsClone, repo),
       cloneToProjectsFolder: (repo) => invoke(IPC.projectsCloneToProjectsFolder, repo),

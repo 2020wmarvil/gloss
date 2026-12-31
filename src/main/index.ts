@@ -948,7 +948,11 @@ function registerIpc(manager: SessionManager, settingsFile: SettingsFile): void 
     }
     return manager.agentSessions(folder, id, signIn === true)
   })
-  ipcMain.handle(IPC.projectsDelete, (_e, path: unknown) => manager.deleteProject(folderArg(path, 'path')))
+  ipcMain.handle(IPC.projectsDelete, (_e, path: unknown, options: unknown) => {
+    const o = options && typeof options === 'object' ? options as { folder?: unknown; agents?: unknown } : {}
+    const agents = Array.isArray(o.agents) ? o.agents.filter((a): a is string => typeof a === 'string') : []
+    return manager.deleteProject(folderArg(path, 'path'), { folder: o.folder === true, agents })
+  })
   const projectsHome = (): string => projectsFolder(settingsFile.state().global.projectsFolder)
   share(IPC.projectsGithubRepos, () => listRepos())
   ipcMain.handle(IPC.projectsClone, async (_e, repo: unknown) => {
@@ -1518,6 +1522,7 @@ app.whenReady().then(async () => {
     placeRemoved: (project) => {
       settingsFile.update({ project: { path: project, values: { newSessionPlace: 'folder' } } })
     },
+    trash: (path) => shell.trashItem(path),
     // SPEC → Chats: a chosen vault is used only while it's an existing folder; without one,
     // Gloss's own in Documents, made when the first chat starts.
     chats: {

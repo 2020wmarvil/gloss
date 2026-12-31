@@ -309,8 +309,12 @@ export type GlossApi = {
      * Signed out, it rejects, unless `signIn` (the user's Retry), which asks the user to sign in first.
      */
     agentSessions(path: string, agentId: string, signIn?: boolean): Promise<AgentSession[]>
-    /** Deletes the project and its sessions (the agent's copies too). Resolves to a warning if some agent copies couldn't be deleted. */
-    delete(path: string): Promise<string | null>
+    /**
+     * Deletes the project and its sessions (the agent's copies too). With `folder`, also the sessions of
+     * `agents` Gloss never opened, and moves the folder and its Gloss worktrees to the trash.
+     * Resolves to a warning if something couldn't be deleted.
+     */
+    delete(path: string, options?: { folder?: boolean; agents?: string[] }): Promise<string | null>
     /** The signed-in GitHub user's repositories, through `gh`. */
     githubRepos(): Promise<import('./github').GithubRepo[]>
     /** Asks for a parent folder, clones the repository into it and adds it as a project. Resolves to null if cancelled. */

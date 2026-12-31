@@ -59,7 +59,8 @@ type Props = {
   onCloneProject(): void
   /** New project…: an empty folder from the picker, made a Git repository. */
   onNewProject(): void
-  onDeleteProject(path: string): void
+  /** `folder`: also the agent's sessions never opened in Gloss, and the folder to the trash. */
+  onDeleteProject(path: string, folder: boolean): void
   onSelect(id: string): void
   /** Starts a session with the given agent and place, or the defaults (SPEC → Worktrees), incognito if asked (SPEC → Incognito chats). */
   onNew(agentId?: string, place?: string, options?: StartOptions): void
@@ -150,7 +151,7 @@ export function Sidebar(props: Props): React.JSX.Element {
   const agentMenu = useRef<HTMLDivElement>(null)
   const [menuFor, setMenuFor] = useState<string | null>(null)
   const [renaming, setRenaming] = useState<string | null>(null)
-  const [confirmDelete, setConfirmDelete] = useState<{ project: Project; sessions: number } | null>(null)
+  const [confirmDelete, setConfirmDelete] = useState<{ project: Project; sessions: number; folder: boolean } | null>(null)
   // Clicks elsewhere and Escape close the menus, but not those meant for a dialog over them
   // (the sign-in prompt the agent menu's retry can open): the menu is still there behind it.
   useEffect(() => {
@@ -428,7 +429,8 @@ export function Sidebar(props: Props): React.JSX.Element {
                       e.stopPropagation()
                       setConfirmDelete({
                         project: p,
-                        sessions: props.sessions.filter((s) => sameFolder(projectOf(s), p.path)).length
+                        sessions: props.sessions.filter((s) => sameFolder(projectOf(s), p.path)).length,
+                        folder: false
                       })
                     }}
                   >
@@ -707,18 +709,16 @@ Click to retry.`}
 
       {confirmDelete && (
         <div className="dialog-backdrop">
-          <div className="dialog" role="alertdialog" aria-modal="true" aria-labelledby="delete-title">
+          <div className="dialog delete-project" role="alertdialog" aria-modal="true" aria-labelledby="delete-title">
             <h2 id="delete-title">Delete “{confirmDelete.project.name}”?</h2>
-            <p className="muted">
-              This removes the project from Gloss and deletes{' '}
-              {confirmDelete.sessions === 0
-                ? 'nothing else: none of its sessions were opened in Gloss'
-                : confirmDelete.sessions === 1
-                  ? "its session, with its messages, threads and the agent's own copy"
-                  : `its ${confirmDelete.sessions} sessions, with their messages, threads and the agent's own copies`}
-              . The agent&apos;s sessions that were never opened in Gloss are kept, and the folder&apos;s files are not
-              touched. It can&apos;t be undone.
-            </p>
+            <label className="delete-folder-choice" title={confirmDelete.project.path}>
+              <input
+                type="checkbox"
+                checked={confirmDelete.folder}
+                onChange={(e) => setConfirmDelete({ ...confirmDelete, folder: e.target.checked })}
+              />
+              Include folder
+            </label>
             <div className="dialog-actions">
               <button className="ghost" onClick={() => setConfirmDelete(null)} autoFocus>
                 Cancel
@@ -726,7 +726,7 @@ Click to retry.`}
               <button
                 className="danger"
                 onClick={() => {
-                  props.onDeleteProject(confirmDelete.project.path)
+                  props.onDeleteProject(confirmDelete.project.path, confirmDelete.folder)
                   setConfirmDelete(null)
                 }}
               >
