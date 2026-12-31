@@ -1,5 +1,5 @@
 import { existsSync, mkdirSync, mkdtempSync, rmSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -2926,6 +2926,42 @@ describe('SessionManager', () => {
       expect(state.deleted.sort()).toEqual([a.acpSessionId, b.acpSessionId].sort())
       expect(manager.listSessions().map((s) => s.id)).toEqual([other.id])
       expect(manager.listProjects()).toEqual([{ path: '/work/blog', name: 'blog', where: '/work' }])
+    })
+
+    it("deletes a project with its folder: the agent's sessions Gloss never opened go too, the folder to the trash", async () => {
+      const trashed: string[] = []
+      manager = new SessionManager({
+        store,
+        emit: (e) => events.push(e),
+        getAgentConfig: () => config,
+        agentEnv: () => ({}),
+        connect: (_c, _e, handlers) => AgentConnection.open(agentApp(state), handlers),
+        runInTerminal: runInTerminal as never,
+        worktreeGit: { list: async () => [] } as never,
+        trash: async (path) => { trashed.push(path) }
+      })
+      state.canList = true
+      state.canDelete = true
+      const mine = await manager.createSession(process.cwd(), 'fake')
+      state.listed = [{ sessionId: 'cli-1', cwd: process.cwd(), title: 'From the CLI' }]
+
+      await expect(manager.deleteProject(process.cwd(), { folder: true, agents: ['fake'] })).resolves.toBeNull()
+      expect(state.deleted.sort()).toEqual(['cli-1', mine.acpSessionId].sort())
+      expect(trashed).toEqual([process.cwd()])
+      expect(manager.listSessions()).toEqual([])
+    })
+
+    it("won't move a drive root or the home folder to the trash", async () => {
+      manager = new SessionManager({
+        store,
+        emit: (e) => events.push(e),
+        getAgentConfig: () => config,
+        agentEnv: () => ({}),
+        connect: (_c, _e, handlers) => AgentConnection.open(agentApp(state), handlers),
+        runInTerminal: runInTerminal as never,
+        trash: async () => {}
+      })
+      await expect(manager.deleteProject(homedir(), { folder: true })).rejects.toThrow("won't move")
     })
 
     it('lists nothing when the agent cannot list sessions', async () => {

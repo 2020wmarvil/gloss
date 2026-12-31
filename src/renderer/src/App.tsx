@@ -496,10 +496,11 @@ export function App(): React.JSX.Element {
     }
   }
 
-  async function deleteProject(path: string): Promise<void> {
+  async function deleteProject(path: string, folder: boolean): Promise<void> {
     setSidebarError(null)
     try {
-      const warning = await window.gloss.projects.delete(path)
+      const ids = agents.filter((a) => a.available !== false).map((a) => a.id)
+      const warning = await window.gloss.projects.delete(path, folder ? { folder, agents: ids } : undefined)
       if (warning) setSidebarError(warning)
       const [ps, list] = await Promise.all([window.gloss.projects.list(), window.gloss.sessions.list()])
       setProjects(ps)
@@ -838,7 +839,7 @@ export function App(): React.JSX.Element {
             onOpenProject={() => void openProject()}
             onCloneProject={() => setShowClone(true)}
             onNewProject={() => void newProject()}
-            onDeleteProject={(path) => void deleteProject(path)}
+            onDeleteProject={(path, folder) => void deleteProject(path, folder)}
             onSelect={(id) => leavePlugins(() => void selectSession(id))}
             onNew={(agentId, where, options) => leavePlugins(() => void newSession(agentId, where, options))}
             place={place}

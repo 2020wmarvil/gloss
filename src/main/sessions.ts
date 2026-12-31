@@ -4,7 +4,7 @@
 import { forkClaude } from './rewind'
 import { randomUUID } from 'node:crypto'
 import { homedir } from 'node:os'
-import { readdirSync, rmdirSync } from 'node:fs'
+import { existsSync, readdirSync, rmdirSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import type * as acp from '@agentclientprotocol/sdk/unstable'
 import { pathToFileURL } from 'node:url'
@@ -107,6 +107,8 @@ export type SessionManagerDeps = {
   worktreeSettings?(project: string): { base?: string; setup?: string; place?: string; branchPrefix?: string }
   /** The worktree New session started in is gone: it goes back to the project folder. */
   placeRemoved?(project: string): void
+  /** Moves a file or folder to the OS trash (Delete project with its folder); Electron's shell.trashItem. */
+  trash?(path: string): Promise<void>
   /**
    * The built-in Chats project (SPEC → Chats): `root`, a folder of Gloss's own that stands for it
    * in the project list, and the second brain vault its chats work in (null when the chosen one
@@ -1850,20 +1852,76 @@ export class SessionManager {
   /**
    * Deletes a project: each of its Gloss sessions as deleteSession does (the
    * agent's copy too), then the project itself. The agent's sessions Gloss never
-   * imported are left alone. Returns warnings for agent copies that couldn't be deleted.
+   * imported are left alone, unless `folder`: then those of `agents` are deleted too,
+   * and the folder and the worktrees Gloss made for it go to the trash.
+   * Returns warnings for what couldn't be deleted.
    */
-  async deleteProject(path: string): Promise<string | null> {
+  async deleteProject(path: string, options: { folder?: boolean; agents?: string[] } = {}): Promise<string | null> {
     this.refuseChats(path, "Chats can't be deleted; delete chats one by one.")
+    const trash = this.deps.trash
+    if (options.folder) {
+      if (!trash) throw new Error("This Gloss can't move folders to the trash.")
+      if (samePath(dirname(path), path) || samePath(path, homedir())) throw new Error(`Gloss won't move ${path} to the trash.`)
+    }
     const warnings: string[] = []
+    // With the folder: the agent's sessions Gloss never opened go too (in its worktrees as well).
+    if (options.folder) {
+      for (const agentId of new Set(options.agents ?? [])) {
+        try {
+          const listed = await this.agentSessions(path, agentId)
+          if (listed.length === 0) continue
+          await this.withAgent(agentId, async (conn) => {
+            if (!conn.canDeleteSessions) {
+              warnings.push(`${this.agentName(agentId)} can't delete its sessions: ${listed.length} kept.`)
+              return
+            }
+            for (const s of listed) {
+              await this.deleteAgentSession(conn, agentId, s.acpSessionId).catch((err) => {
+                warnings.push(`${s.title}: the agent couldn't delete it: ${errorMessage(err)}`)
+              })
+            }
+          })
+        } catch (err) {
+          warnings.push(`${this.agentName(agentId)}'s sessions that were never opened in Gloss were kept: ${errorMessage(err)}`)
+        }
+      }
+    }
     for (const s of this.deps.store.listSessions()) {
       if (!samePath(s.project ?? s.cwd, path)) continue
-      const warning = await this.deleteSession(s.id)
+      const warning = await this.deleteSession(s.id, { keepWorktree: options.folder })
       if (warning) warnings.push(`${s.title}: ${warning}`)
     }
     for (const p of this.deps.store.listProjects()) {
       if (samePath(p.path, path)) this.deps.store.removeProject(p.path)
     }
+    if (options.folder && trash) {
+      // Worktrees Gloss made for the project would be left pointing at a repository that's gone.
+      for (const w of this.deps.store.listWorktrees()) {
+        if (!samePath(w.project, path)) continue
+        try {
+          if (existsSync(w.path)) await trash(w.path)
+          this.tidyWorktreeRoot(w.path)
+          this.forgetWorktree(path, w.path)
+        } catch (err) {
+          warnings.push(`Couldn't move the worktree ${w.path} to the trash: ${errorMessage(err)}`)
+        }
+      }
+      try {
+        if (existsSync(path)) await trash(path)
+      } catch (err) {
+        warnings.push(`Couldn't move ${path} to the trash: ${errorMessage(err)}`)
+      }
+    }
     return warnings.length > 0 ? warnings.join('\n') : null
+  }
+
+  /** The agent's display name, or its id when its config is gone (a removed profile). */
+  private agentName(agentId: string): string {
+    try {
+      return this.deps.getAgentConfig(agentId).name
+    } catch {
+      return agentId
+    }
   }
 
   /**
