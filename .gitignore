@@ -6,8 +6,7 @@ dist/
 *.tsbuildinfo
 docs/.obsidian/
 
-# Agent instruction files (kept locally, not in the repo)
-CLAUDE.md
+# Local agent instruction files (CLAUDE.md is in the repo)
 CLAUDE.local.md
 AGENTS.md
 .claude/
