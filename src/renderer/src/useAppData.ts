@@ -85,7 +85,7 @@ export function useAppData() {
 
   const updateSettings = useCallback(async (patch: SettingsPatch): Promise<void> => {
     setSettings(await window.gloss.settings.update(patch))
-    if (patch.global && ('opencodeExecutable' in patch.global || 'agentProfiles' in patch.global)) setAgents(await window.gloss.agents.list())
+    if (patch.global && ('opencodeExecutable' in patch.global || 'customAgents' in patch.global)) setAgents(await window.gloss.agents.list())
   }, [])
 
   return { settings, agents, rateLimits, sent, signIn, fullScreenHint, updates, updateSettings, profiles, setProfiles }

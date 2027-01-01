@@ -59,7 +59,7 @@ export function makeApi(t: ApiTransport): GlossApi {
       list: () => invoke(IPC.agentsList),
       rateLimits: () => invoke(IPC.agentsRateLimits),
       testOpenCode: (executable) => invoke(IPC.agentsTestOpenCode, executable),
-      testProfile: (profile) => invoke(IPC.agentsTestProfile, profile)
+      testCustom: (agent) => invoke(IPC.agentsTestCustom, agent)
     },
     projects: {
       list: () => invoke(IPC.projectsList),

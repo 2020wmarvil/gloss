@@ -81,7 +81,7 @@ A profile is a data boundary: its own agents with their accounts, its own projec
 
 - \`id\`: lowercase letters, digits and hyphens, unique. Never change an existing profile's or account's id: sessions, folders and secrets are keyed by it.
 - \`color\`: \`#rrggbb\`. Gloss's swatches are #4f8ef7, #2fa36b, #e0a030, #d9534f, #9b6bdf and #8a867d.
-- \`agents\`: keyed by agent id (a built-in agent or a custom agent's \`custom:...\` id from \`agentProfiles\`). An agent that isn't in a profile can't start sessions there. Each agent has at least one account, and \`active\` names the one every session of that agent in the profile uses, from its next turn.
+- \`agents\`: keyed by agent id (a built-in agent or a custom agent's \`custom:...\` id from \`customAgents\`). An agent that isn't in a profile can't start sessions there. Each agent has at least one account, and \`active\` names the one every session of that agent in the profile uses, from its next turn.
 - Account names are unique within a profile. Account ids are unique within a profile.
 - \`mcpServers\`: the profile's MCP servers, in the same format as the top-level \`mcpServers\`. The Default profile (id \`default\`) uses the top-level list unless it has its own.
 - \`plugins\`: ids of the library plugins on in this profile. Default has every plugin unless it has this list; other profiles start with none.
@@ -123,7 +123,7 @@ Keyed by profile id, then account id. Keep the file's other entries as they are.
 
 ## The rest of settings.json
 
-Read the schema for the full list. The common ones: \`defaultAgent\`, \`theme\` (\`system\`, \`light\`, \`dark\`), \`permissionMode\` (\`bypass\` or \`agent\`), \`externalEditor\` (a command with \`{file}\` and \`{line}\`), \`projectsFolder\`, \`secondBrain\`, \`mcpServers\` (Default's MCP servers: stdio \`{ name, command, args, env: [{ name, value }] }\` or \`{ type: "http" | "sse", name, url, headers: [{ name, value }] }\`), \`agentProfiles\` (custom agents: how to launch them; no account settings there), \`shortcuts\`, \`captureShortcut\`, the sound settings, \`phoneAccess\` and \`phonePort\`. Per-project settings are under \`projects\`, keyed by folder path.
+Read the schema for the full list. The common ones: \`defaultAgent\`, \`theme\` (\`system\`, \`light\`, \`dark\`), \`permissionMode\` (\`bypass\` or \`agent\`), \`externalEditor\` (a command with \`{file}\` and \`{line}\`), \`projectsFolder\`, \`secondBrain\`, \`mcpServers\` (Default's MCP servers: stdio \`{ name, command, args, env: [{ name, value }] }\` or \`{ type: "http" | "sse", name, url, headers: [{ name, value }] }\`), \`customAgents\` (custom agents: how to launch them; no account settings there), \`shortcuts\`, \`captureShortcut\`, the sound settings, \`phoneAccess\` and \`phonePort\`. Per-project settings are under \`projects\`, keyed by folder path.
 `
 }
 

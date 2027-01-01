@@ -282,7 +282,7 @@ export class PluginLibrary {
     return { directory: this.directory, plugins: builtin ? [builtin, ...plugins] : plugins, connections, errors }
   }
 
-  /** The agents a new plugin is on for: every agent that can take one (a custom profile needs its skill directory). */
+  /** The agents a new plugin is on for: every agent that can take one (a custom agent needs its skill directory). */
   private defaultAgents(): string[] {
     return this.options.agents().filter(a => !a.id.startsWith('custom:') || !!this.state.customDirectories[a.id]).map(a => a.id)
   }

@@ -1,42 +1,42 @@
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { profileError, type AgentProfile } from '../shared/agentProfiles'
-import type { AgentProfileStatus } from '../shared/ipc'
+import { customAgentError, type CustomAgent } from '../shared/customAgents'
+import type { CustomAgentStatus } from '../shared/ipc'
 import { AGENT_INSTRUCTIONS } from '../shared/wire'
 import { AgentConnection } from './acp'
 import { agentEnv, type AgentConfig } from './agents'
 
-export class AgentProfileSupport {
+export class CustomAgentSupport {
   constructor(private readonly dataDir: string, private readonly connect = AgentConnection.start) {}
 
-  config(profile: AgentProfile, base: NodeJS.ProcessEnv = process.env): AgentConfig {
-    const error = profileError(profile)
+  config(agent: CustomAgent, base: NodeJS.ProcessEnv = process.env): AgentConfig {
+    const error = customAgentError(agent)
     if (error) throw new Error(error)
-    if (process.platform === 'win32' && /\.(cmd|bat|ps1)$/i.test(profile.command)) throw new Error('Choose a native executable, not a command or PowerShell wrapper.')
+    if (process.platform === 'win32' && /\.(cmd|bat|ps1)$/i.test(agent.command)) throw new Error('Choose a native executable, not a command or PowerShell wrapper.')
     const env: Record<string, string> = {}
-    for (const [name, reference] of Object.entries(profile.env)) {
+    for (const [name, reference] of Object.entries(agent.env)) {
       const value = base[reference]
       if (typeof value !== 'string') throw new Error(`Environment variable ${reference} is missing. Set it before starting Gloss.`)
       env[name] = value
     }
     mkdirSync(this.dataDir, { recursive: true })
-    const file = join(this.dataDir, `${profile.id.replace(':', '-')}-instructions.md`)
+    const file = join(this.dataDir, `${agent.id.replace(':', '-')}-instructions.md`)
     const instructions = `${AGENT_INSTRUCTIONS}\n\nTags of the form [re: path:line "<quote>"] (or path:start-end) refer to lines of a diff under review. Paths are relative to the repository root; (old) means removed lines in the base version. Answer about those lines like other thread anchors.\n`
     let previous: string | undefined
     try { previous = readFileSync(file, 'utf8') } catch { /* First setup. */ }
     if (previous !== instructions) writeFileSync(file, instructions, 'utf8')
-    if (profile.instructionsEnv) env[profile.instructionsEnv] = file
+    if (agent.instructionsEnv) env[agent.instructionsEnv] = file
     return {
-      id: profile.id, name: profile.name, command: profile.command.trim(),
-      args: profile.args.map((arg) => arg.replaceAll('{instructions}', file)), env,
+      id: agent.id, name: agent.name, command: agent.command.trim(),
+      args: agent.args.map((arg) => arg.replaceAll('{instructions}', file)), env,
       startupTimeoutMs: 15000, privateDiagnostics: true
     }
   }
 
-  async check(profile: AgentProfile): Promise<AgentProfileStatus> {
+  async check(agent: CustomAgent): Promise<CustomAgentStatus> {
     let conn: AgentConnection | undefined
     try {
-      const config = this.config(profile)
+      const config = this.config(agent)
       conn = await this.connect(config, agentEnv(config), {
         onUpdate() {}, onStderr() {}, onClosed() {},
         onPermission: async () => ({ outcome: { outcome: 'cancelled' } })

@@ -1,4 +1,4 @@
-export type AgentProfile = {
+export type CustomAgent = {
   id: string
   name: string
   command: string
@@ -9,13 +9,13 @@ export type AgentProfile = {
   instructionsEnv?: string
 }
 
-export const PROFILE_ID = /^custom:[a-z0-9][a-z0-9-]{0,63}$/
+export const CUSTOM_AGENT_ID = /^custom:[a-z0-9][a-z0-9-]{0,63}$/
 const ENV_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/
 
-export function profileError(value: unknown): string | null {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) return 'Expected an agent profile.'
+export function customAgentError(value: unknown): string | null {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return 'Expected a custom agent.'
   const p = value as Record<string, unknown>
-  if (typeof p.id !== 'string' || !PROFILE_ID.test(p.id)) return 'ID must be custom: followed by lowercase letters, digits or hyphens.'
+  if (typeof p.id !== 'string' || !CUSTOM_AGENT_ID.test(p.id)) return 'ID must be custom: followed by lowercase letters, digits or hyphens.'
   if (typeof p.name !== 'string' || !p.name.trim()) return 'Enter a display name.'
   if (typeof p.command !== 'string' || !p.command.trim() || /[\r\n\0]/.test(p.command)) return 'Enter an executable path or name.'
   if (!Array.isArray(p.args) || p.args.some((a) => typeof a !== 'string' || a.includes('\0'))) return 'Arguments must be a JSON array of strings.'
@@ -26,13 +26,13 @@ export function profileError(value: unknown): string | null {
   return null
 }
 
-export function profilesError(value: unknown): string | null {
-  if (!Array.isArray(value)) return 'Expected an array of agent profiles.'
+export function customAgentsError(value: unknown): string | null {
+  if (!Array.isArray(value)) return 'Expected a list of custom agents.'
   const ids = new Set<string>()
   for (const p of value) {
-    const error = profileError(p)
+    const error = customAgentError(p)
     if (error) return error
-    if (ids.has(p.id)) return 'Agent profile IDs must be unique.'
+    if (ids.has(p.id)) return 'Custom agent IDs must be unique.'
     ids.add(p.id)
   }
   return null

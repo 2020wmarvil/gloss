@@ -8,7 +8,7 @@ import { PLUGIN_ID, type PluginHook, type PluginSubagent } from '../shared/plugi
  * nothing else; what it skipped and why is recorded for the doctor skill.
  */
 
-/** The agents that take subagents and hooks. Custom profiles get skills only. */
+/** The agents that take subagents and hooks. Custom agents get skills only. */
 export const PART_AGENTS = ['claude', 'codex', 'antigravity', 'opencode'] as const
 export type PartAgent = (typeof PART_AGENTS)[number]
 export const isPartAgent = (id: string): id is PartAgent => (PART_AGENTS as readonly string[]).includes(id)

@@ -45,7 +45,7 @@ import { obsidianUri } from '../shared/obsidian'
 import { chatsFolder, DEFAULT_SECOND_BRAIN } from '../shared/chats'
 import { previewMcpImport } from './mcp-import'
 import { OpenCodeSupport } from './opencode'
-import { AgentProfileSupport } from './agentProfiles'
+import { CustomAgentSupport } from './customAgents'
 import { Credentials, takeSecrets } from './credentials'
 import { Accounts, withAccountEnv } from './accounts'
 import { CurrentProfile, initialProfiles } from './profileSetup'
@@ -53,7 +53,7 @@ import { activeAccount, DEFAULT_PROFILE_ID, parseRun, profileMcpServers, profile
 import { PluginLibrary } from './plugins'
 import { PluginRefresh } from './pluginRefresh'
 import { AgentAvailability } from './agentAvailability'
-import { profileError, type AgentProfile } from '../shared/agentProfiles'
+import { customAgentError, type CustomAgent } from '../shared/customAgents'
 import { boundsArg, placeSessionWindow, type Rect } from './windowPlacement'
 import { createCloseGuard } from './closeGuard'
 import { Background, startedAtLogin, type BackgroundSettings } from './background'
@@ -72,7 +72,7 @@ let phone: PhoneService | undefined
 let quitting = false
 let openCode: OpenCodeSupport
 let openCodeRestartPending = false
-let profileSupport: AgentProfileSupport
+let customAgentSupport: CustomAgentSupport
 let credentials: Credentials
 let accounts: Accounts
 let currentProfile: CurrentProfile
@@ -127,9 +127,9 @@ function changedRuns(next: Profile[] | undefined, previous: Profile[] | undefine
   }
   return [...new Set(runs)]
 }
-const appliedProfiles = new Map<string, AgentProfile>()
-const pendingProfiles = new Set<string>()
-let applyingProfiles = false
+const appliedCustomAgents = new Map<string, CustomAgent>()
+const pendingCustomAgents = new Set<string>()
+let applyingCustomAgents = false
 let pluginLibrary: PluginLibrary | undefined
 const pluginRefresh = new PluginRefresh({
   // Before the session manager exists no agent is running, so there's nothing to restart.
@@ -140,19 +140,19 @@ const pluginRefresh = new PluginRefresh({
   changed: () => emit({ type: 'pluginsChanged' })
 })
 
-async function applyProfileChanges(): Promise<void> {
-  if (applyingProfiles) return
-  applyingProfiles = true
+async function applyCustomAgentChanges(): Promise<void> {
+  if (applyingCustomAgents) return
+  applyingCustomAgents = true
   try {
-    for (const id of pendingProfiles) {
+    for (const id of pendingCustomAgents) {
       if (!sessions || !await sessions.restartIdleAgent(id, true)) continue
-      const profile = settings?.state().global.agentProfiles?.find((p) => p.id === id)
-      if (profile) appliedProfiles.set(id, profile)
-      else appliedProfiles.delete(id)
-      pendingProfiles.delete(id)
+      const agent = settings?.state().global.customAgents?.find((p) => p.id === id)
+      if (agent) appliedCustomAgents.set(id, agent)
+      else appliedCustomAgents.delete(id)
+      pendingCustomAgents.delete(id)
     }
   } finally {
-    applyingProfiles = false
+    applyingCustomAgents = false
   }
 }
 const agentClis = new AgentClis()
@@ -614,7 +614,7 @@ function emit(event: GlossEvent): void {
   if (event.type === 'turnEnd' && openCodeRestartPending) {
     void sessions?.restartIdleAgent('opencode').then((restarted) => { if (restarted) openCodeRestartPending = false })
   }
-  if (event.type === 'turnEnd' && pendingProfiles.size) void applyProfileChanges()
+  if (event.type === 'turnEnd' && pendingCustomAgents.size) void applyCustomAgentChanges()
   if (event.type === 'turnEnd' && pendingRuns.size) void applyAccountChanges()
   if (event.type === 'turnEnd') pluginRefresh.retry()
 }
@@ -942,7 +942,7 @@ function registerIpc(manager: SessionManager, settingsFile: SettingsFile): void 
     library.setSkillDirectory(str(agentId, 'agent'), str(directory, 'directory')))
   ipcMain.handle(IPC.pluginsRefresh, (_e, agentId: unknown) => {
     const id = str(agentId, 'agent')
-    if (!listAgents().some(a => a.id === id) && !settingsFile.state().global.agentProfiles?.some(p => p.id === id)) throw new Error('Unknown agent.')
+    if (!listAgents().some(a => a.id === id) && !settingsFile.state().global.customAgents?.some(p => p.id === id)) throw new Error('Unknown agent.')
     library.reconcile()
     pluginRefresh.request([id])
   })
@@ -967,11 +967,11 @@ function registerIpc(manager: SessionManager, settingsFile: SettingsFile): void 
       const cli = agentClis.known(agent.id, cliSetting(agent.id))
       return cli && !cli.available ? { ...agent, available: false, setupMessage: cli.error ?? undefined } : agent
     })
-    const profiles = settingsFile.state().global.agentProfiles ?? []
-    const missing = new Set(manager.listSessions().map((s) => s.agentId).filter((id) => id.startsWith('custom:') && !profiles.some((p) => p.id === id)))
+    const customs = settingsFile.state().global.customAgents ?? []
+    const missing = new Set(manager.listSessions().map((s) => s.agentId).filter((id) => id.startsWith('custom:') && !customs.some((p) => p.id === id)))
     const defaultId = settingsFile.state().global.defaultAgent
-    if (defaultId.startsWith('custom:') && !profiles.some((p) => p.id === defaultId)) missing.add(defaultId)
-    const all = [...builtins, ...profiles.map((p) => ({ id: p.id, name: p.name })), ...[...missing].map((id) => ({ id, name: id, available: false, setupMessage: 'Restore this profile with the same ID in Settings > Agents to resume its conversations.' }))]
+    if (defaultId.startsWith('custom:') && !customs.some((p) => p.id === defaultId)) missing.add(defaultId)
+    const all = [...builtins, ...customs.map((p) => ({ id: p.id, name: p.name })), ...[...missing].map((id) => ({ id, name: id, available: false, setupMessage: 'Restore this custom agent with the same ID in Settings > Agents to resume its conversations.' }))]
     // An agent the window's profile doesn't have can't start sessions there (SPEC → Profiles).
     const current = settingsFile.state().global.profiles?.find((p) => p.id === currentProfileId())
     return current ? all.map((a) => current.agents[a.id] ? a : { ...a, available: false, outsideProfile: true as const, setupMessage: `Not set up in the ${current.name} profile. Add it in Settings > Profiles.` }) : all
@@ -984,10 +984,10 @@ function registerIpc(manager: SessionManager, settingsFile: SettingsFile): void 
   }
   share(IPC.agentsRateLimits, () => manager.rateLimits())
   share(IPC.agentsList, () => agentEntries(availability.get(settingsFile.state().global.opencodeExecutable ?? '')))
-  ipcMain.handle(IPC.agentsTestProfile, (_e, profile: unknown) => {
-    const error = profileError(profile)
+  ipcMain.handle(IPC.agentsTestCustom, (_e, agent: unknown) => {
+    const error = customAgentError(agent)
     if (error) throw new Error(error)
-    return profileSupport.check(profile as AgentProfile)
+    return customAgentSupport.check(agent as CustomAgent)
   })
   ipcMain.handle(IPC.agentsTestOpenCode, async (_e, executable: unknown) => {
     const key = str(executable, 'executable')
@@ -1574,7 +1574,7 @@ app.whenReady().then(async () => {
   if (process.platform !== 'darwin') Menu.setApplicationMenu(null)
   const dataDir = app.getPath('userData')
   openCode = new OpenCodeSupport(dataDir)
-  profileSupport = new AgentProfileSupport(dataDir)
+  customAgentSupport = new CustomAgentSupport(dataDir)
   credentials = new Credentials(dataDir)
   accounts = new Accounts({ dataDir })
   currentProfile = new CurrentProfile(dataDir)
@@ -1633,12 +1633,12 @@ app.whenReady().then(async () => {
         openCodeRestartPending = true
         void sessions?.restartIdleAgent('opencode').then((restarted) => { if (restarted) openCodeRestartPending = false })
       }
-      for (const p of [...(next.global.agentProfiles ?? []), ...(previous.global.agentProfiles ?? [])]) {
-        const nextProfile = next.global.agentProfiles?.find((entry) => entry.id === p.id)
-        if (JSON.stringify(nextProfile) !== JSON.stringify(appliedProfiles.get(p.id))) pendingProfiles.add(p.id)
+      for (const p of [...(next.global.customAgents ?? []), ...(previous.global.customAgents ?? [])]) {
+        const nextAgent = next.global.customAgents?.find((entry) => entry.id === p.id)
+        if (JSON.stringify(nextAgent) !== JSON.stringify(appliedCustomAgents.get(p.id))) pendingCustomAgents.add(p.id)
       }
-      void applyProfileChanges()
-      if (JSON.stringify(next.global.mcpServers) !== JSON.stringify(previous.global.mcpServers) || JSON.stringify(next.global.agentProfiles) !== JSON.stringify(previous.global.agentProfiles)) pluginLibrary?.settingsChanged()
+      void applyCustomAgentChanges()
+      if (JSON.stringify(next.global.mcpServers) !== JSON.stringify(previous.global.mcpServers) || JSON.stringify(next.global.customAgents) !== JSON.stringify(previous.global.customAgents)) pluginLibrary?.settingsChanged()
     }
   })
   settings = settingsFile
@@ -1661,11 +1661,11 @@ app.whenReady().then(async () => {
   // The first start with profiles writes them (SPEC → Profiles → Upgrading): an upgraded install's
   // Default adopts the agents it used, with their own logins and history; a new one's is empty.
   if (settingsFile.state().global.profiles === undefined) {
-    const names = new Map([...listAgents(), ...(settingsFile.state().global.agentProfiles ?? [])].map((a) => [a.id, a.name]))
+    const names = new Map([...listAgents(), ...(settingsFile.state().global.customAgents ?? [])].map((a) => [a.id, a.name]))
     const profiles = initialProfiles({
       upgraded: store.listSessions({ forks: true }).length > 0 || store.listProjects().length > 0,
       usedAgents: store.usedAgents(),
-      customAgents: (settingsFile.state().global.agentProfiles ?? []).map((a) => a.id),
+      customAgents: (settingsFile.state().global.customAgents ?? []).map((a) => a.id),
       defaultAgent: settingsFile.state().global.defaultAgent,
       agentName: (id) => names.get(id) ?? id
     })
@@ -1680,15 +1680,15 @@ app.whenReady().then(async () => {
   const updateLimit = !app.isPackaged ? 'dev' : process.platform === 'darwin' ? 'mac' : undefined
   updates = new Updates(app.getVersion(), updateLimit ? null : autoUpdater, (state) => emit({ type: 'updates', state }), updateLimit)
   updates.setAutomatic(settingsFile.state().global.autoUpdate !== false)
-  for (const profile of settingsFile.state().global.agentProfiles ?? []) appliedProfiles.set(profile.id, profile)
-  pendingProfiles.clear()
+  for (const agent of settingsFile.state().global.customAgents ?? []) appliedCustomAgents.set(agent.id, agent)
+  pendingCustomAgents.clear()
   nativeTheme.themeSource = settingsFile.state().global.theme
   shortcutBindings = settingsFile.state().global.shortcuts ?? {}
   setCaptureShortcut(settingsFile.state().global.captureShortcut)
   settingsFile.watch()
   pluginLibrary = new PluginLibrary({
     directory: join(dataDir, 'plugins'),
-    agents: () => [...listAgents(), ...(settingsFile.state().global.agentProfiles ?? []).map(p => ({ id: p.id, name: p.name }))],
+    agents: () => [...listAgents(), ...(settingsFile.state().global.customAgents ?? []).map(p => ({ id: p.id, name: p.name }))],
     // The window's profile's servers: the Plugins screen shows that profile.
     connections: () => profileMcpServers(settingsFile.state().global.profiles?.find((p) => p.id === currentProfileId()), settingsFile.state().global.mcpServers),
     busy: id => sessions?.isAgentBusy(id) ?? false,
@@ -1706,9 +1706,9 @@ app.whenReady().then(async () => {
       const config = pluginLibrary!.configureAgent(id === 'opencode'
         ? openCode.config(settingsFile.state().global.opencodeExecutable)
         : id.startsWith('custom:') ? (() => {
-          const custom = appliedProfiles.get(id)
-          if (!custom) throw new Error('This agent profile was removed. Restore it with the same ID in Settings > Agents to resume this conversation.')
-          return profileSupport.config(custom)
+          const custom = appliedCustomAgents.get(id)
+          if (!custom) throw new Error('This custom agent was removed. Restore it with the same ID in Settings > Agents to resume this conversation.')
+          return customAgentSupport.config(custom)
         })() : getAgentConfig(id), plugins)
       return profile === DEFAULT_PROFILE_ID ? config : { ...config, profile }
     },

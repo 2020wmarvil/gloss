@@ -13,7 +13,7 @@ import { SETTING_FIELDS, projectSettings, type ProjectSettings, type GlobalSetti
 import { errorText } from './errors'
 import { McpSettings } from './McpSettings'
 import { OpenCodeSettings } from './OpenCodeSettings'
-import { AgentProfileSettings } from './AgentProfileSettings'
+import { CustomAgentSettings } from './CustomAgentSettings'
 import { Segmented, Select, Switch } from './Select'
 import { EditorSetting } from './EditorSetting'
 import { ShortcutSetting } from './ShortcutSetting'
@@ -187,7 +187,7 @@ export function SettingsScreen({ state, updates, projectPath, projects, onUpdate
         {section === 'profiles' && profiles && (
           <section aria-label="Profiles">
             <ProfilesSettings state={profiles} agents={agents ?? []} addAgent={addAgent}
-              customAgents={(state.global.agentProfiles ?? []).map((a) => ({ id: a.id, name: a.name }))}
+              customAgents={(state.global.customAgents ?? []).map((a) => ({ id: a.id, name: a.name }))}
               onChange={(next) => onProfiles?.(next)} />
           </section>
         )}
@@ -205,8 +205,8 @@ export function SettingsScreen({ state, updates, projectPath, projects, onUpdate
             <p className="lede">Claude Code, Codex and Antigravity are built in. Define custom agents below; a profile picks which agents it uses, with which accounts.</p>
             <OpenCodeSettings executable={state.global.opencodeExecutable ?? ''}
               onSave={async (opencodeExecutable) => { await onUpdate({ global: { opencodeExecutable } }) }} />
-            <AgentProfileSettings profiles={state.global.agentProfiles ?? []} defaultAgent={state.global.defaultAgent}
-              onSave={async (agentProfiles, resetDefault) => { await onUpdate({ global: { agentProfiles, ...(resetDefault ? { defaultAgent: 'claude' } : {}) } }) }} />
+            <CustomAgentSettings agents={state.global.customAgents ?? []} defaultAgent={state.global.defaultAgent}
+              onSave={async (customAgents, resetDefault) => { await onUpdate({ global: { customAgents, ...(resetDefault ? { defaultAgent: 'claude' } : {}) } }) }} />
           </section>
         )}
         {section === 'phone' && (

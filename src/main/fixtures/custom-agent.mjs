@@ -1,4 +1,4 @@
-// A deterministic ACP subprocess used by profile integration tests. No model or network.
+// A deterministic ACP subprocess used by agent integration tests. No model or network.
 import { createInterface } from 'node:readline'
 import { readFileSync, writeFileSync, existsSync } from 'node:fs'
 import { join } from 'node:path'
@@ -6,7 +6,7 @@ import process from 'node:process'
 
 const instructionsFile = process.argv[2] || process.env.GLOSS_INSTRUCTIONS
 const instructions = readFileSync(instructionsFile, 'utf8')
-const historyFile = join(process.env.GLOSS_PROFILE_DATA, 'history.json')
+const historyFile = join(process.env.GLOSS_AGENT_DATA, 'history.json')
 let sessions = existsSync(historyFile) ? JSON.parse(readFileSync(historyFile, 'utf8')) : {}
 let held
 const send = (payload) => process.stdout.write(JSON.stringify({ jsonrpc: '2.0', ...payload }) + '\n')
@@ -23,11 +23,11 @@ createInterface({ input: process.stdin }).on('line', (line) => {
         send({ id, error: { code: -32603, message: `Agent initialization timed out ${process.env.GLOSS_TEST_SECRET}` } })
         break
       }
-      result({ protocolVersion: process.env.GLOSS_BAD_PROTOCOL ? 999 : 1, agentInfo: { name: 'profile-test', version: '1.0.0' },
+      result({ protocolVersion: process.env.GLOSS_BAD_PROTOCOL ? 999 : 1, agentInfo: { name: 'agent-test', version: '1.0.0' },
         agentCapabilities: { loadSession: true, sessionCapabilities: { list: {}, close: {} }, promptCapabilities: { image: true, embeddedContext: true } } })
       break
     case 'session/new': {
-      const sessionId = `profile-${Object.keys(sessions).length}`
+      const sessionId = `agent-${Object.keys(sessions).length}`
       sessions[sessionId] = { cwd: params.cwd, updates: [] }
       persist()
       result({ sessionId })
@@ -59,9 +59,9 @@ createInterface({ input: process.stdin }).on('line', (line) => {
         break
       }
       if (command === 'write-file') {
-        const path = join(sessions[params.sessionId].cwd, 'profile-result.txt')
+        const path = join(sessions[params.sessionId].cwd, 'custom-agent-result.txt')
         update(params.sessionId, { sessionUpdate: 'tool_call', toolCallId: 'write', title: 'Write file', kind: 'edit', status: 'in_progress' })
-        writeFileSync(path, 'Written through a custom ACP profile.\n')
+        writeFileSync(path, 'Written through a custom ACP agent.\n')
         update(params.sessionId, { sessionUpdate: 'tool_call_update', toolCallId: 'write', status: 'completed' })
       }
       const answer = instructions.includes('[re:') ? `Instructions loaded. ${text}` : 'Instructions missing'

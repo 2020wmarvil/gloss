@@ -3,7 +3,7 @@
 // Secrets never live here (settings.json may be pushed to git); they go in credentials.json.
 // Pure data, no Node or DOM imports.
 
-import { PROFILE_ID as CUSTOM_AGENT_ID } from './agentProfiles'
+import { CUSTOM_AGENT_ID } from './customAgents'
 import { mcpError, type McpServer } from './mcp'
 
 export type AccountKind = 'subscription' | 'apiKey' | 'cloud' | 'env'

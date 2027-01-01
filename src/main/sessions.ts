@@ -2032,7 +2032,7 @@ export class SessionManager {
     return warnings.length > 0 ? warnings.join('\n') : null
   }
 
-  /** The agent's display name, or its id when its config is gone (a removed profile). */
+  /** The agent's display name, or its id when its config is gone (a removed custom agent). */
   private agentName(agentId: string): string {
     try {
       return this.deps.getAgentConfig(agentId).name

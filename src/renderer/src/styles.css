@@ -1590,7 +1590,7 @@ button.settings-button.update-button:hover:not(:disabled) {
 }
 
 .opencode-settings input.setting-text,
-.agent-profile-settings textarea.setting-text {
+.custom-agent-settings textarea.setting-text {
   display: block;
   width: 100%;
   max-width: 520px;
@@ -1642,13 +1642,13 @@ button.settings-button.update-button:hover:not(:disabled) {
 }
 
 .agents-settings > section { margin-top: 24px; }
-.agents-settings > .agent-profile-settings {
+.agents-settings > .custom-agent-settings {
   padding-top: 24px;
   border-top: 1px solid var(--line);
 }
 
-.agent-profile-settings textarea.setting-text { height: auto; min-height: 88px; padding: 10px; resize: vertical; }
-.agent-profile-settings fieldset { border: 0; padding: 0; margin: 16px 0; min-width: 0; }
+.custom-agent-settings textarea.setting-text { height: auto; min-height: 88px; padding: 10px; resize: vertical; }
+.custom-agent-settings fieldset { border: 0; padding: 0; margin: 16px 0; min-width: 0; }
 .acp-heading, .acp-editor-heading { display: flex; align-items: center; justify-content: space-between; gap: var(--s-3); }
 .acp-heading button svg, .acp-editor-heading button svg, .acp-remove svg { width: var(--t-14); height: var(--t-14); }
 .agents-settings .acp-heading h3 { margin: 0; }

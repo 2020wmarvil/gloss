@@ -115,7 +115,7 @@ export type OpenCodeStatus = {
   error: string | null
 }
 
-export type AgentProfileStatus = {
+export type CustomAgentStatus = {
   available: boolean
   version: string | null
   error: string | null
@@ -320,7 +320,7 @@ export type GlossApi = {
     /** Each agent's plan limits as last reported while Gloss runs, without windows that have reset. */
     rateLimits(): Promise<Record<string, RateLimit[]>>
     testOpenCode(executable: string): Promise<OpenCodeStatus>
-    testProfile(profile: import('./agentProfiles').AgentProfile): Promise<AgentProfileStatus>
+    testCustom(agent: import('./customAgents').CustomAgent): Promise<CustomAgentStatus>
   }
   projects: {
     list(): Promise<Project[]>
@@ -582,7 +582,7 @@ export const IPC = {
   agentsList: 'gloss:agents:list',
   agentsRateLimits: 'gloss:agents:rateLimits',
   agentsTestOpenCode: 'gloss:agents:testOpenCode',
-  agentsTestProfile: 'gloss:agents:testProfile',
+  agentsTestCustom: 'gloss:agents:testCustom',
   projectsList: 'gloss:projects:list',
   projectsOpen: 'gloss:projects:open',
   projectsAgentSessions: 'gloss:projects:agentSessions',
