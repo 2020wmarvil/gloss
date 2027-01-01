@@ -8,6 +8,52 @@ import type { PersonalPlugin, PluginAgentState, PluginFile, PluginHook, PluginLi
 import { Markdown } from './Markdown'
 import { errorText } from './errors'
 import { clampWidth, ResizeHandle, useStoredWidth } from './resize'
+import { Switch } from './Select'
+import { profilePlugins, type Profile } from '@shared/profiles'
+
+/**
+ * Whether a plugin is on in the window's profile (SPEC → Profiles): a profile has its own plugins.
+ * Default has every plugin until it's given a list; other profiles start with none.
+ */
+function ProfileSwitch({ plugin, all }: { plugin: string; all: string[] }): React.JSX.Element | null {
+  const [profile, setProfile] = useState<{ current: Profile; count: number } | null>(null)
+  const [error, setError] = useState<string | null>(null)
+  useEffect(() => {
+    // Optional: test doubles of window.gloss often leave it out.
+    if (!window.gloss.profiles) return
+    let live = true
+    const load = (): void => void window.gloss.profiles.state().then((s) => {
+      const current = s.profiles.find((p) => p.id === s.current)
+      if (live) setProfile(current ? { current, count: s.profiles.length } : null)
+    }).catch(() => {})
+    load()
+    const off = window.gloss.onEvent((e) => { if (e.type === 'profiles') load() })
+    return () => { live = false; off() }
+  }, [])
+  if (!profile) return null
+  const allowed = profilePlugins(profile.current)
+  const on = allowed === null || allowed.includes(plugin)
+  async function set(next: boolean): Promise<void> {
+    setError(null)
+    const list = new Set(allowed ?? all)
+    if (next) list.add(plugin)
+    else list.delete(plugin)
+    try {
+      const settings = await window.gloss.settings.get()
+      const profiles = (settings.global.profiles ?? []).map((p) => (p.id === profile!.current.id ? { ...p, plugins: [...list] } : p))
+      await window.gloss.settings.update({ global: { profiles } })
+    } catch (err) {
+      setError(errorText(err))
+    }
+  }
+  return (
+    <div className="plugin-profile">
+      <span>On in {profile.count > 1 ? profile.current.name : 'this profile'}</span>
+      <Switch ariaLabel={`On in ${profile.current.name}`} checked={on} onChange={(v) => void set(v)} />
+      {error && <p className="plugin-error" role="alert">{error}</p>}
+    </div>
+  )
+}
 
 type Tab = 'overview' | 'skills' | 'subagents' | 'hooks' | 'tools' | 'agents'
 type Dialog =
@@ -258,7 +304,8 @@ export function PluginsScreen({ onManageConnections, onClose }: Props): React.JS
     </div>
     <ResizeHandle label="Resize plugin details" pane="after" limits={detailLimits} value={detailWidth === null ? null : clampWidth(detailWidth, detailLimits)} onResize={setDetailWidth} onReset={() => setDetailWidth(null)} />
     <aside className="plugin-detail" style={detailWidth === null ? undefined : { '--plugin-detail-width': `${clampWidth(detailWidth, detailLimits)}px` } as React.CSSProperties} aria-label="Plugin details">{plugin ? <>
-      <header><div className="plugin-inline-heading"><h3>{plugin.name}</h3>{!plugin.builtin && <button className="icon-button" aria-label="Open plugin folder" title="Open plugin folder" disabled={isPending(`folder:${plugin.id}`)} onClick={() => run(`folder:${plugin.id}`, () => window.gloss.plugins.openFolder(plugin.id), false)}><FolderOpen /></button>}</div><p>{plugin.description}</p>{plugin.builtin && <p className="muted">Gloss maintains this plugin and updates it with each version. It’s read-only and on for every agent.</p>}</header>
+      <header><div className="plugin-inline-heading"><h3>{plugin.name}</h3>{!plugin.builtin && <button className="icon-button" aria-label="Open plugin folder" title="Open plugin folder" disabled={isPending(`folder:${plugin.id}`)} onClick={() => run(`folder:${plugin.id}`, () => window.gloss.plugins.openFolder(plugin.id), false)}><FolderOpen /></button>}</div><p>{plugin.description}</p>{plugin.builtin && <p className="muted">Gloss maintains this plugin and updates it with each version. It’s read-only and on for every agent.</p>}
+        {!plugin.builtin && <ProfileSwitch plugin={plugin.id} all={(state?.plugins ?? []).filter((p) => !p.builtin).map((p) => p.id)} />}</header>
       <nav className="plugin-tabs" aria-label="Plugin sections">{tabs.map(t => <button key={t} className={tab === t ? 'on' : ''} aria-current={tab === t ? 'page' : undefined} onClick={() => { resetDetail(); setTab(t) }}>{TAB_LABELS[t]}</button>)}</nav>
       <div className="plugin-detail-content">{!dialog && plugin.problems.map(problem => <p className="plugin-error" role="alert" key={problem}>{problem}</p>)}{detail(plugin)}</div>
     </> : <div className="plugin-empty"><Package /><h3>One place for each workflow</h3></div>}</aside></div>

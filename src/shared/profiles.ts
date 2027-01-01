@@ -4,6 +4,7 @@
 // Pure data, no Node or DOM imports.
 
 import { PROFILE_ID as CUSTOM_AGENT_ID } from './agentProfiles'
+import { mcpError, type McpServer } from './mcp'
 
 export type AccountKind = 'subscription' | 'apiKey' | 'cloud' | 'env'
 
@@ -47,6 +48,30 @@ export type Profile = {
   color: string
   /** Keyed by agent id: a built-in agent or a custom agent (`custom:...`). */
   agents: Record<string, ProfileAgent>
+  /** Its MCP servers. Default's are the top-level `mcpServers` unless it has this list. */
+  mcpServers?: McpServer[]
+  /** The ids of the library's plugins on in this profile. Default has every plugin unless it has this list. */
+  plugins?: string[]
+  /** Its Chats vault (SPEC → Chats). Default's is the top-level `secondBrain` unless it has this. */
+  secondBrain?: string
+}
+
+/** A profile's MCP servers: its own list, else (Default only) the top-level one. */
+export function profileMcpServers(profile: Profile | undefined, global: McpServer[]): McpServer[] {
+  if (!profile) return global
+  return profile.mcpServers ?? (profile.id === DEFAULT_PROFILE_ID ? global : [])
+}
+
+/** The plugins on in a profile, or null for every plugin (Default without its own list). */
+export function profilePlugins(profile: Profile | undefined): string[] | null {
+  if (!profile) return null
+  return profile.plugins ?? (profile.id === DEFAULT_PROFILE_ID ? null : [])
+}
+
+/** A profile's Chats vault setting: its own, else (Default only) the top-level one. Empty uses Gloss's own. */
+export function profileSecondBrain(profile: Profile | undefined, global: string | undefined): string {
+  if (!profile) return global ?? ''
+  return profile.secondBrain ?? (profile.id === DEFAULT_PROFILE_ID ? global ?? '' : '')
 }
 
 /** The profile every install starts with, and the one existing projects and sessions belong to. */
@@ -114,6 +139,12 @@ function profileError(value: unknown): string | null {
   if (typeof p.name !== 'string' || !p.name.trim()) return `profile ${p.id}: enter a name`
   if (typeof p.color !== 'string' || !COLOR.test(p.color)) return `profile ${p.id}: color must be #rrggbb`
   if (!isObject(p.agents)) return `profile ${p.id}: agents must be an object keyed by agent id`
+  if (p.mcpServers !== undefined) {
+    const error = mcpError(p.mcpServers)
+    if (error) return `profile ${p.id}, mcpServers: ${error}`
+  }
+  if (p.plugins !== undefined && (!Array.isArray(p.plugins) || p.plugins.some((x) => typeof x !== 'string'))) return `profile ${p.id}: plugins must be a list of plugin ids`
+  if (p.secondBrain !== undefined && typeof p.secondBrain !== 'string') return `profile ${p.id}: secondBrain must be a folder path`
   const accountIds = new Set<string>()
   const names = new Set<string>()
   for (const [agent, entry] of Object.entries(p.agents)) {
@@ -178,6 +209,9 @@ export const profilesSchema = {
       id: { type: 'string', pattern: idPattern },
       name: { type: 'string', minLength: 1 },
       color: { type: 'string', pattern: COLOR.source },
+      mcpServers: { type: 'array', description: "The profile's MCP servers, in the same format as the top-level mcpServers. Default uses the top-level list unless it has its own." },
+      plugins: { type: 'array', items: { type: 'string' }, description: 'Ids of the library plugins on in this profile. Default has every plugin unless it has this list; other profiles start with none.' },
+      secondBrain: { type: 'string', description: "The profile's Chats vault folder. Default uses the top-level secondBrain unless it has its own; empty uses Gloss's own folder." },
       agents: {
         type: 'object',
         propertyNames: { pattern: `^(claude|codex|antigravity|opencode|${CUSTOM_AGENT_ID.source.slice(1, -1)})$` },

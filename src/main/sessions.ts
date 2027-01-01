@@ -89,7 +89,8 @@ export type SessionManagerDeps = {
   withCli?(config: AgentConfig, env: NodeJS.ProcessEnv): Promise<{ config: AgentConfig; env: NodeJS.ProcessEnv }>
   runInTerminal: TerminalRunner
   now?(): number
-  mcpServers?(cwd: string): McpServer[]
+  /** `profile`: the session's profile, whose servers it gets (SPEC → Profiles). */
+  mcpServers?(cwd: string, profile: string): McpServer[]
   /** Variables that let a session's stdio MCP servers ask the user through Gloss (see McpAskChannel). */
   mcpAskEnv?(sessionId: string): { name: string; value: string }[]
   /** The permission mode new sessions in `cwd` start in (SPEC → Permission modes); bypass by default. */
@@ -585,7 +586,9 @@ export class SessionManager {
    */
   private mcpServers(sessionId: string, cwd: string, incognito = false): McpServer[] {
     if (incognito) return []
-    const servers = this.deps.mcpServers?.(cwd) ?? []
+    const known = this.deps.store.getSession(sessionId)
+    const profile = known ? known.profile ?? DEFAULT_PROFILE_ID : this.currentProfile()
+    const servers = this.deps.mcpServers?.(cwd, profile) ?? []
     const ask = this.deps.mcpAskEnv?.(sessionId) ?? []
     if (!ask.length) return servers
     const names = new Set(ask.map((v) => v.name))

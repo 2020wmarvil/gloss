@@ -5,7 +5,7 @@ import { COMMANDS, bindingFor, bindingProblem, defaultBinding, type Bindings } f
 import { useEffect, useState } from 'react'
 import type { SettingsPatch, SettingsState, UpdateState } from '@shared/ipc'
 import type { AgentInfo, Project } from '@shared/types'
-import type { ProfilesState } from '@shared/profiles'
+import { DEFAULT_PROFILE_ID, profileMcpServers, profileSecondBrain, type Profile, type ProfilesState } from '@shared/profiles'
 import { ProfilesSettings } from './ProfilesSettings'
 import { folderName, sameFolder } from '@shared/paths'
 import { forgetChime, playChime } from './chime'
@@ -102,13 +102,19 @@ export function SettingsScreen({ state, updates, projectPath, projects, onUpdate
     if (settingsProjectPath && versionControl === 'perforce') void window.gloss.git.status(settingsProjectPath).then((status) => { if (active) setWorkspaceDetails(status ? `${status.branch}\n${status.tooltip ?? ''}` : null) }).catch((error: unknown) => { if (active) setWorkspaceDetails(errorText(error)) })
     return () => { active = false }
   }, [settingsProjectPath, versionControl])
+  // The window's profile owns its MCP servers and Chats vault (SPEC → Profiles); Default's are the top-level ones.
+  const profile = state.global.profiles?.find((p) => p.id === profiles?.current)
+  const ownVault = !!profile && (profile.id !== DEFAULT_PROFILE_ID || profile.secondBrain !== undefined)
+  const ownServers = !!profile && (profile.id !== DEFAULT_PROFILE_ID || profile.mcpServers !== undefined)
+  const patchProfile = (values: Partial<Profile>): SettingsPatch =>
+    ({ global: { profiles: (state.global.profiles ?? []).map((p) => (p.id === profile?.id ? { ...p, ...values } : p)) } })
   const globalFields = (keys?: readonly string[]): React.JSX.Element[] =>
     SETTING_FIELDS.filter((f) => f.scope === 'global' && !f.hidden && (!keys || keys.includes(f.key))).map((f) => (
       <Field
         key={f.key}
         field={f}
-        value={state.global[f.key as keyof GlobalSettings]}
-        onChange={(value) => void update({ global: { [f.key]: value } })}
+        value={f.key === 'secondBrain' && ownVault ? profileSecondBrain(profile, undefined) : state.global[f.key as keyof GlobalSettings]}
+        onChange={(value) => void update(f.key === 'secondBrain' && ownVault ? patchProfile({ secondBrain: String(value) }) : { global: { [f.key]: value } })}
       />
     ))
   const nav = (id: SettingsSection, icon: React.JSX.Element, label: string, path?: string): React.JSX.Element => (
@@ -187,10 +193,10 @@ export function SettingsScreen({ state, updates, projectPath, projects, onUpdate
         )}
         {section === 'mcp' && (
           <section aria-labelledby="settings-mcp">
-            <h2 id="settings-mcp">MCP servers</h2>
-            <McpSettings servers={state.global.mcpServers}
+            <h2 id="settings-mcp">MCP servers{profile && (state.global.profiles?.length ?? 0) > 1 ? ` in ${profile.name}` : ''}</h2>
+            <McpSettings servers={profileMcpServers(profile, state.global.mcpServers)}
               hasLegacy={Object.values(state.projects).some((p) => (p.mcpServers?.length ?? 0) > 0)}
-              onSave={async (mcpServers) => { await onUpdate({ global: { mcpServers } }) }} />
+              onSave={async (mcpServers) => { await onUpdate(ownServers ? patchProfile({ mcpServers }) : { global: { mcpServers } }) }} />
           </section>
         )}
         {section === 'agents' && (

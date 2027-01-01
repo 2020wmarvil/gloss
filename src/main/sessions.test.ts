@@ -630,6 +630,37 @@ describe('SessionManager', () => {
     expect(envs).toEqual(['default', 'work', 'work'])
   })
 
+  it("gives each session its profile's MCP servers, and forgets a deleted profile's sessions and projects", async () => {
+    state.script = async ({ say, text }) => { await say(`re: ${text}`, `msg-${text}`); return 'end_turn' }
+    let profile = 'default'
+    const asked: string[] = []
+    manager = new SessionManager({
+      store,
+      emit: (e) => events.push(e),
+      getAgentConfig: (run) => ({ ...config, ...(run.includes('@') ? { profile: run.split('@')[1] } : {}) }),
+      agentEnv: () => ({}),
+      connect: (_c, _env, handlers) => AgentConnection.open(agentApp(state), handlers),
+      runInTerminal: runInTerminal as never,
+      now: () => 1000,
+      currentProfile: () => profile,
+      mcpServers: (_cwd, p) => { asked.push(p); return [{ name: `${p}-docs`, command: 'docs', args: [], env: [] }] }
+    })
+    const home = await manager.createSession('/home-project', 'claude')
+    profile = 'work'
+    const work = await manager.createSession('/work-project', 'claude')
+    expect(state.mcpRequests.map((r) => (r.servers as { name: string }[]).map((x) => x.name))).toEqual([['default-docs'], ['work-docs']])
+    // A Default session keeps Default's servers while the window shows another profile.
+    await manager.send(home.id, 'one', null)
+    expect(asked.at(-1)).toBe('default')
+    events = []
+    await manager.forgetProfile('work')
+    expect(store.getSession(work.id)).toBeUndefined()
+    expect(events).toContainEqual({ type: 'sessionDeleted', sessionId: work.id })
+    expect(manager.listProjects()).toEqual([])
+    profile = 'default'
+    expect(manager.listSessions().map((s) => s.id)).toEqual([home.id])
+  })
+
   it('starts the agent again from the config its afterStart returns, once', async () => {
     state.script = async ({ say, text }) => { await say(`re: ${text}`, `msg-${text}`); return 'end_turn' }
     const started: string[] = []

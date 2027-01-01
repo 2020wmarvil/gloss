@@ -49,7 +49,7 @@ import { AgentProfileSupport } from './agentProfiles'
 import { Credentials, takeSecrets } from './credentials'
 import { Accounts, withAccountEnv } from './accounts'
 import { CurrentProfile, initialProfiles } from './profileSetup'
-import { activeAccount, DEFAULT_PROFILE_ID, parseRun, runId, type Profile } from '../shared/profiles'
+import { activeAccount, DEFAULT_PROFILE_ID, parseRun, profileMcpServers, profilePlugins, profileSecondBrain, runId, type Profile } from '../shared/profiles'
 import { PluginLibrary } from './plugins'
 import { PluginRefresh } from './pluginRefresh'
 import { AgentAvailability } from './agentAvailability'
@@ -1434,12 +1434,17 @@ function registerIpc(manager: SessionManager, settingsFile: SettingsFile): void 
     const field = SETTING_FIELDS.find((f) => f.scope === 'global' && f.folder && f.key === key)
     if (!field) throw new Error('Not a folder setting.')
     const global = settingsFile.state().global as unknown as Record<string, unknown>
-    const current = typeof global[field.key] === 'string' ? (global[field.key] as string).trim() : ''
+    const profile = profileList().find((p) => p.id === currentProfileId())
+    // Chats' vault is the window's profile's (SPEC → Profiles).
+    const ownVault = field.key === 'secondBrain' && profile && (profile.id !== DEFAULT_PROFILE_ID || profile.secondBrain !== undefined)
+    const current = ownVault ? profileSecondBrain(profile, undefined).trim()
+      : typeof global[field.key] === 'string' ? (global[field.key] as string).trim() : ''
     const start = current && isFolder(current) ? current
       : field.key === 'projectsFolder' ? projectsFolder(undefined)
       : field.key === 'secondBrain' && isFolder(join(app.getPath('documents'), DEFAULT_SECOND_BRAIN)) ? join(app.getPath('documents'), DEFAULT_SECOND_BRAIN)
       : app.getPath('documents')
     const dir = await pickFolder(field.label, start)
+    if (dir && ownVault && profile) return settingsFile.update({ global: { profiles: profileList().map((p) => (p.id === profile.id ? { ...p, secondBrain: dir } : p)) } })
     return dir ? settingsFile.update({ global: { [field.key]: dir } }) : null
   })
   ipcMain.handle(IPC.settingsChimes, () => listChimes(chimesDir()))
@@ -1595,6 +1600,15 @@ app.whenReady().then(async () => {
       if (pendingRuns.size) void applyAccountChanges()
       // An agent may edit the profiles in settings.json itself (SPEC → Profiles → Agent setup).
       if (profilesService && JSON.stringify(next.global.profiles) !== JSON.stringify(previous.global.profiles)) {
+        // A profile's plugins changed: its agents restart between turns to pick them up.
+        for (const profile of next.global.profiles ?? []) {
+          const before = previous.global.profiles?.find((p) => p.id === profile.id)
+          if (before && JSON.stringify(profilePlugins(before)) !== JSON.stringify(profilePlugins(profile))) {
+            for (const agent of Object.keys(profile.agents)) pendingRuns.add(runId(agent, profile.id))
+          }
+        }
+        if (pendingRuns.size) void applyAccountChanges()
+        pluginLibrary?.settingsChanged()
         profilesService.writeStatus()
         emit({ type: 'profiles', state: profilesService.state() })
         emit({ type: 'projects' })
@@ -1675,7 +1689,8 @@ app.whenReady().then(async () => {
   pluginLibrary = new PluginLibrary({
     directory: join(dataDir, 'plugins'),
     agents: () => [...listAgents(), ...(settingsFile.state().global.agentProfiles ?? []).map(p => ({ id: p.id, name: p.name }))],
-    connections: () => settingsFile.state().global.mcpServers,
+    // The window's profile's servers: the Plugins screen shows that profile.
+    connections: () => profileMcpServers(settingsFile.state().global.profiles?.find((p) => p.id === currentProfileId()), settingsFile.state().global.mcpServers),
     busy: id => sessions?.isAgentBusy(id) ?? false,
     changed: (ids) => pluginRefresh.request(ids),
     settings: settingsFile.path
@@ -1687,13 +1702,14 @@ app.whenReady().then(async () => {
     // `run` names the agent and the profile whose account it runs as (see runId).
     getAgentConfig: (run) => {
       const { agent: id, profile } = parseRun(run)
+      const plugins = profilePlugins(settingsFile.state().global.profiles?.find((p) => p.id === profile))
       const config = pluginLibrary!.configureAgent(id === 'opencode'
         ? openCode.config(settingsFile.state().global.opencodeExecutable)
         : id.startsWith('custom:') ? (() => {
           const custom = appliedProfiles.get(id)
           if (!custom) throw new Error('This agent profile was removed. Restore it with the same ID in Settings > Agents to resume this conversation.')
           return profileSupport.config(custom)
-        })() : getAgentConfig(id))
+        })() : getAgentConfig(id), plugins)
       return profile === DEFAULT_PROFILE_ID ? config : { ...config, profile }
     },
     currentProfile: currentProfileId,
@@ -1702,7 +1718,7 @@ app.whenReady().then(async () => {
       const profiles = settingsFile.state().global.profiles
       return !profiles || !!profiles.find((p) => p.id === profile)?.agents[agent]
     },
-    mcpServers: () => settingsFile.state().global.mcpServers,
+    mcpServers: (_cwd, profile) => profileMcpServers(settingsFile.state().global.profiles?.find((p) => p.id === profile), settingsFile.state().global.mcpServers),
     mcpAskEnv: (sessionId) => mcpAsk.env(sessionId),
     autoContinueAtUsageLimit: () => settingsFile.state().global.autoContinueAtUsageLimit === true,
     planUsage: usageFor,
@@ -1731,9 +1747,11 @@ app.whenReady().then(async () => {
     // Gloss's own in Documents, made when the first chat starts.
     chats: {
       root: chatsFolder(settingsFile.state().path),
+      // The caller's profile's vault; a profile other than Default without one gets its own folder.
       vault: () => {
-        const vault = settingsFile.state().global.secondBrain?.trim()
-        if (!vault) return join(app.getPath('documents'), DEFAULT_SECOND_BRAIN)
+        const profile = settingsFile.state().global.profiles?.find((p) => p.id === currentProfileId())
+        const vault = profileSecondBrain(profile, settingsFile.state().global.secondBrain).trim()
+        if (!vault) return join(app.getPath('documents'), !profile || profile.id === DEFAULT_PROFILE_ID ? DEFAULT_SECOND_BRAIN : `${DEFAULT_SECOND_BRAIN} (${profile.id})`)
         return isAbsolute(vault) && isFolder(vault) ? vault : null
       },
       prepare: (vault) => mkdirSync(vault, { recursive: true })

@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { activeAccount, profilesError, type Profile } from './profiles'
+import { activeAccount, profileMcpServers, profilePlugins, profileSecondBrain, profilesError, type Profile } from './profiles'
+import type { McpServer } from './mcp'
 
 const base = (): Profile[] => [{
   id: 'default', name: 'Default', color: '#8a867d',
@@ -62,5 +63,34 @@ describe('activeAccount', () => {
   it('finds the active account', () => {
     expect(activeAccount(base()[0], 'claude')?.name).toBe('Claude Code')
     expect(activeAccount(base()[0], 'codex')).toBeUndefined()
+  })
+})
+
+describe('per-profile settings', () => {
+  const global: McpServer[] = [{ name: 'docs', command: 'docs-mcp', args: [], env: [] }]
+  const work: Profile = { id: 'work', name: 'Work', color: '#4f8ef7', agents: {} }
+
+  it('falls back to the top-level settings only for Default', () => {
+    const def = base()[0]
+    expect(profileMcpServers(def, global)).toBe(global)
+    expect(profilePlugins(def)).toBeNull()
+    expect(profileSecondBrain(def, 'C:/vault')).toBe('C:/vault')
+    expect(profileMcpServers(work, global)).toEqual([])
+    expect(profilePlugins(work)).toEqual([])
+    expect(profileSecondBrain(work, 'C:/vault')).toBe('')
+  })
+
+  it("uses a profile's own lists when it has them, Default's included", () => {
+    const def = { ...base()[0], mcpServers: [], plugins: ['a'], secondBrain: 'D:/mine' }
+    expect(profileMcpServers(def, global)).toEqual([])
+    expect(profilePlugins(def)).toEqual(['a'])
+    expect(profileSecondBrain(def, 'C:/vault')).toBe('D:/mine')
+    expect(profileMcpServers({ ...work, mcpServers: global }, [])).toBe(global)
+  })
+
+  it('validates them', () => {
+    expect(profilesError([{ ...base()[0], plugins: [3 as unknown as string] }])).toMatch(/plugins must be/)
+    expect(profilesError([{ ...base()[0], secondBrain: 4 as unknown as string }])).toMatch(/secondBrain/)
+    expect(profilesError([{ ...base()[0], mcpServers: [{ name: '' } as McpServer] }])).not.toBeNull()
   })
 })

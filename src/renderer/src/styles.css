@@ -8969,3 +8969,14 @@ button.pf-signbtn svg {
 .pf-actions.lined {
   border-top: 1px solid var(--line-strong);
 }
+
+/* A plugin's switch for the window's profile (SPEC → Profiles). */
+.plugin-profile {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-top: 10px;
+  font-size: var(--t-13);
+  color: var(--ink-2);
+}
