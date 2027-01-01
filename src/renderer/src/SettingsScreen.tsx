@@ -4,7 +4,9 @@ import { COMMANDS, bindingFor, bindingProblem, defaultBinding, type Bindings } f
 // one section at a time on the right, each a card of rows with one control each.
 import { useEffect, useState } from 'react'
 import type { SettingsPatch, SettingsState, UpdateState } from '@shared/ipc'
-import type { Project } from '@shared/types'
+import type { AgentInfo, Project } from '@shared/types'
+import type { ProfilesState } from '@shared/profiles'
+import { ProfilesSettings } from './ProfilesSettings'
 import { folderName, sameFolder } from '@shared/paths'
 import { forgetChime, playChime } from './chime'
 import { SETTING_FIELDS, projectSettings, type ProjectSettings, type GlobalSettings, type SettingField } from '@shared/settings'
@@ -17,9 +19,9 @@ import { EditorSetting } from './EditorSetting'
 import { ShortcutSetting } from './ShortcutSetting'
 import { PhoneSettings } from './PhoneSettings'
 import { UpdateSettings } from './UpdateSettings'
-import { ExternalLink, Folder, FolderOpen, Keyboard, Play, Server, SlidersVertical, Smartphone, Terminal } from 'lucide-react'
+import { ExternalLink, Folder, FolderOpen, Keyboard, Play, Server, SlidersVertical, Smartphone, Terminal, Users } from 'lucide-react'
 
-export type SettingsSection = 'general' | 'mcp' | 'agents' | 'phone' | 'project' | 'shortcuts'
+export type SettingsSection = 'general' | 'profiles' | 'mcp' | 'agents' | 'phone' | 'project' | 'shortcuts'
 
 /**
  * General's settings by group, in order, after the Gloss card (version and updates).
@@ -47,12 +49,18 @@ type Props = {
   onUpdate(patch: SettingsPatch): Promise<void>
   onOpenFile(): Promise<string | null>
   onClose(): void
+  /** Settings > Profiles (SPEC → Profiles); null while the profiles load. */
+  profiles?: ProfilesState | null
+  onProfiles?(state: ProfilesState): void
+  /** Profiles opens with the Add an agent menu open (first run). */
+  addAgent?: boolean
+  agents?: AgentInfo[]
 }
 
 /** What applies to the Chats project (SPEC → Chats): no version control or worktrees. */
 const CHATS_FIELDS = new Set(['permissionMode', 'obsidianVault'])
 
-export function SettingsScreen({ state, updates, projectPath, projects, onUpdate, onOpenFile, onClose, initialSection }: Props): React.JSX.Element {
+export function SettingsScreen({ state, updates, projectPath, projects, onUpdate, onOpenFile, onClose, initialSection, profiles, onProfiles, addAgent, agents }: Props): React.JSX.Element {
   const [saveError, setSaveError] = useState<string | null>(null)
   const [openError, setOpenError] = useState<string | null>(null)
 
@@ -117,6 +125,7 @@ export function SettingsScreen({ state, updates, projectPath, projects, onUpdate
       <nav className="settings-nav" aria-label="Settings sections">
         <h1>Settings</h1>
         {nav('general', <SlidersVertical />, 'General')}
+        {profiles && nav('profiles', <Users />, 'Profiles')}
         {nav('shortcuts', <Keyboard />, 'Keyboard shortcuts')}
         {nav('mcp', <Server />, 'MCP servers')}
         {nav('agents', <Terminal />, 'Agents')}
@@ -169,6 +178,13 @@ export function SettingsScreen({ state, updates, projectPath, projects, onUpdate
             })()}
           </section>
         )}
+        {section === 'profiles' && profiles && (
+          <section aria-label="Profiles">
+            <ProfilesSettings state={profiles} agents={agents ?? []} addAgent={addAgent}
+              customAgents={(state.global.agentProfiles ?? []).map((a) => ({ id: a.id, name: a.name }))}
+              onChange={(next) => onProfiles?.(next)} />
+          </section>
+        )}
         {section === 'mcp' && (
           <section aria-labelledby="settings-mcp">
             <h2 id="settings-mcp">MCP servers</h2>
@@ -180,7 +196,7 @@ export function SettingsScreen({ state, updates, projectPath, projects, onUpdate
         {section === 'agents' && (
           <section className="agents-settings" aria-labelledby="settings-agents">
             <h2 id="settings-agents">Agents</h2>
-            <p className="lede">Claude Code, Codex and Antigravity are built in. Add other agents below.</p>
+            <p className="lede">Claude Code, Codex and Antigravity are built in. Define custom agents below; a profile picks which agents it uses, with which accounts.</p>
             <OpenCodeSettings executable={state.global.opencodeExecutable ?? ''}
               onSave={async (opencodeExecutable) => { await onUpdate({ global: { opencodeExecutable } }) }} />
             <AgentProfileSettings profiles={state.global.agentProfiles ?? []} defaultAgent={state.global.defaultAgent}

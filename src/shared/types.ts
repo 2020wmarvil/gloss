@@ -214,7 +214,8 @@ export type Thread = {
   createdAt: number
 }
 
-export type AgentInfo = { id: string; name: string; available?: boolean; setupMessage?: string }
+/** `outsideProfile`: the agent isn't in the window's profile, so it can't start sessions there (SPEC → Profiles). */
+export type AgentInfo = { id: string; name: string; available?: boolean; setupMessage?: string; outsideProfile?: true }
 
 /**
  * A folder Gloss groups sessions by: its name, and where it is (the parent folder, with
@@ -258,6 +259,10 @@ export type PlanUsage = {
   limits: { label: string; percent: number; resetsAt: number | null }[]
   /** Usage past the plan limits, when turned on. */
   extraUsage: { percent: number | null } | null
+  /** The profile's active account for the agent, whose usage this is (SPEC → Profiles). */
+  account?: string
+  /** An API key or cloud account: billed per token, with no plan limits. */
+  perToken?: true
 }
 
 /** A session waiting for a usage limit reset to send "Continue where you left off." (SPEC → Turn notes). */

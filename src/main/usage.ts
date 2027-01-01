@@ -1,5 +1,6 @@
 // Plan usage for the popup, read directly from each agent without sending a turn.
 import type { PlanUsage } from '../shared/types'
+import { parseRun } from '../shared/profiles'
 
 /** A result this recent is answered again instead of asking the agent. */
 const FRESH_MS = 30_000
@@ -56,7 +57,8 @@ export function planUsage(response: UsageResponse): PlanUsage {
 }
 
 /** Asks Claude Code for the usage behind `/usage`, through the Agent SDK. */
-export async function fetchClaudeUsage(cwd: string, claude: string): Promise<PlanUsage> {
+/** `env`: the account's environment (its config folder), when it isn't Gloss's own. */
+export async function fetchClaudeUsage(cwd: string, claude: string, env?: Record<string, string>): Promise<PlanUsage> {
   const { query } = await import('@anthropic-ai/claude-agent-sdk')
   const abort = new AbortController()
   // The request needs a running query; an input that never yields keeps it promptless.
@@ -66,7 +68,7 @@ export async function fetchClaudeUsage(cwd: string, claude: string): Promise<Pla
   }
   const q = query({
     prompt: noPrompt(),
-    options: { cwd, persistSession: false, abortController: abort, pathToClaudeCodeExecutable: claude }
+    options: { cwd, persistSession: false, abortController: abort, pathToClaudeCodeExecutable: claude, ...(env ? { env } : {}) }
   })
   const timer = setTimeout(() => abort.abort(), TIMEOUT_MS)
   try {
@@ -84,32 +86,41 @@ export async function fetchClaudeUsage(cwd: string, claude: string): Promise<Pla
   }
 }
 
-/** Plan usage per agent, answered from the last result while it is fresh. */
+/**
+ * Plan usage per agent process (`runId`: an agent in a profile, so one account), answered from
+ * the last result while it is fresh. `env` is the account's environment.
+ */
 export class UsageSource {
   private last = new Map<string, { at: number; usage: PlanUsage }>()
   private pending = new Map<string, Promise<PlanUsage>>()
 
   constructor(
-    private readonly fetch: (cwd: string) => Promise<PlanUsage>,
-    private readonly fetchCodex: (cwd: string) => Promise<PlanUsage>
+    private readonly fetch: (cwd: string, env?: Record<string, string>) => Promise<PlanUsage>,
+    private readonly fetchCodex: (cwd: string, env?: Record<string, string>) => Promise<PlanUsage>
   ) {}
 
   /** Null for agents Gloss can't ask. */
-  async get(agentId: string, cwd: string): Promise<PlanUsage | null> {
-    if (agentId !== 'claude' && agentId !== 'codex') return null
-    const last = this.last.get(agentId)
+  async get(run: string, cwd: string, env?: Record<string, string>): Promise<PlanUsage | null> {
+    const { agent } = parseRun(run)
+    if (agent !== 'claude' && agent !== 'codex') return null
+    const last = this.last.get(run)
     if (last && Date.now() - last.at < FRESH_MS) return last.usage
-    const pending = this.pending.get(agentId)
+    const pending = this.pending.get(run)
     if (pending) return pending
-    const request = (agentId === 'codex' ? this.fetchCodex(cwd) : this.fetch(cwd))
+    const request = (agent === 'codex' ? this.fetchCodex(cwd, env) : this.fetch(cwd, env))
       .then((usage) => {
-        this.last.set(agentId, { at: Date.now(), usage })
+        this.last.set(run, { at: Date.now(), usage })
         return usage
       })
       .finally(() => {
-        this.pending.delete(agentId)
+        this.pending.delete(run)
       })
-    this.pending.set(agentId, request)
+    this.pending.set(run, request)
     return request
+  }
+
+  /** Forgets a process's result, so the next look asks its (new) account. */
+  forget(run: string): void {
+    this.last.delete(run)
   }
 }

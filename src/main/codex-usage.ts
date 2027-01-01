@@ -40,8 +40,8 @@ export function codexPlanUsage(response: CodexUsageResponse): PlanUsage {
 }
 
 /** Short-lived stdio app-server. Only initialization and account reads, never session writes. */
-export function fetchCodexUsage(cwd: string, codex: string): Promise<PlanUsage> {
-  const child = spawn(codex, ['app-server'], { cwd, env: process.env, windowsHide: true, stdio: 'pipe' })
+export function fetchCodexUsage(cwd: string, codex: string, env?: NodeJS.ProcessEnv): Promise<PlanUsage> {
+  const child = spawn(codex, ['app-server'], { cwd, env: env ?? process.env, windowsHide: true, stdio: 'pipe' })
   const lines = createInterface({ input: child.stdout })
   // Drain diagnostics, but don't expose account details or tokens in UI errors.
   child.stderr.resume()

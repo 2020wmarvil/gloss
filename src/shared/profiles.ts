@@ -263,6 +263,16 @@ export type AccountDraft = {
   variables?: Record<string, string | null>
 }
 
+/** The error for adding a folder that is another profile's project; the window parses it to offer a switch. */
+export function projectConflictMessage(profile: string, path: string): string {
+  return `This folder is a project of another profile (${profile}): ${path}`
+}
+
+export function parseProjectConflict(message: string): { profile: string; path: string } | null {
+  const m = /is a project of another profile \(([a-z0-9-]+)\): (.+)$/.exec(message)
+  return m ? { profile: m[1], path: m[2] } : null
+}
+
 /** A profile or account id from a name: lowercase letters, digits and hyphens, unique among `taken`. */
 export function slugId(name: string, taken: Iterable<string>, fallback = 'profile'): string {
   const base = name.toLowerCase().normalize('NFKD').replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40) || fallback

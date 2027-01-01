@@ -417,3 +417,11 @@ html { touch-action: pan-x pan-y; }
 .m-clone-name { display: flex; flex-direction: column; min-width: 0; }
 .m-clone-name small { color: var(--muted); font-size: var(--t-13); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .m-clone-name svg { display: inline; margin-left: 4px; vertical-align: -1px; }
+
+/* Profiles (SPEC → Profiles → Phone): the pill beside the project, the profile's color along the top. */
+.m-proj[style] { box-shadow: inset 0 3px 0 var(--pc); }
+.m-screen .m-profile-pill { margin-left: auto; display: inline-flex; align-items: center; gap: 7px; height: 28px; padding: 0 10px 0 9px; border-radius: 999px; font-size: var(--t-13); font-weight: 500; color: var(--ink); background: color-mix(in srgb, var(--pc) 16%, transparent); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--pc) 45%, transparent); max-width: 45%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.m-profile-dot { flex: none; width: 9px; height: 9px; border-radius: 50%; background: var(--pc); }
+.m-account-dot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--done); }
+.m-account-dot.out { background: var(--faint); }
+.m-screen .m-kv-first:not(.m-kv-first + .m-kv-first) { border-top-color: var(--line-strong); }

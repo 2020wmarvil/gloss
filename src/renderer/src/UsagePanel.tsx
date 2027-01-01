@@ -44,14 +44,16 @@ export function UsagePanel({ sessionId, context }: { sessionId: string; context:
 
   return (
     <section className="usage-panel" aria-label="Usage details">
-      <div className="usage-heading"><strong>Usage</strong>{usage?.plan && <span className="muted">{usage.plan}</span>}</div>
+      {/* The profile's active account (SPEC → Profiles), else just Usage. */}
+      <div className="usage-heading"><strong>{usage?.account ?? 'Usage'}</strong>{usage?.plan && <span className="muted">{usage.plan}</span>}</div>
       {context && context.size > 0 && (
         <UsageMeter label="Context window" percent={context.used / context.size * 100}
           detail={`${context.used.toLocaleString()} of ${context.size.toLocaleString()} tokens`} />
       )}
       {loading && <p className="muted" role="status">Loading plan usage…</p>}
       {error && <div role="alert"><p>Couldn&apos;t load plan usage: {error}</p><button onClick={() => setAttempt((n) => n + 1)}>Try again</button></div>}
-      {!loading && !error && (!usage || !usage.available) && <p className="muted">Plan limits are unavailable for this account.</p>}
+      {!loading && !error && usage?.perToken && <p className="muted"><b>Billed per token.</b> There are no plan limits to show.</p>}
+      {!loading && !error && (!usage || !usage.available) && !usage?.perToken && <p className="muted">Plan limits are unavailable for this account.</p>}
       {usage?.available && <>
         {usage.limits.map((limit) => <UsageMeter key={limit.label} label={limit.label} percent={limit.percent}
           detail={limit.resetsAt === null ? undefined : resetIn(limit.resetsAt)} />)}

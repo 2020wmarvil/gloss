@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { ForkOf, ForkView, GlossEvent, SessionView } from '@shared/ipc'
 import type { AgentInfo, Project, RateLimit, Session } from '@shared/types'
 import type { SessionOrder } from '@shared/settings'
+import type { ProfilesState } from '@shared/profiles'
 import { appendText } from '@shared/streaming'
 import type { Notice } from '../src/Log'
 import { errorText } from '../src/errors'
@@ -30,6 +31,9 @@ export function usePhone(link: PhoneLink) {
   const [sessions, setSessions] = useState<Session[]>([])
   const [agents, setAgents] = useState<AgentInfo[]>([])
   const [rateLimits, setRateLimits] = useState<Record<string, RateLimit[]>>({})
+  /** The profiles, and this phone's own current one (SPEC → Profiles → Phone). */
+  const [profiles, setProfiles] = useState<ProfilesState | null>(null)
+  const profileRef = useRef<string | null>(null)
   const [activity, setActivity] = useState<Record<string, Activity>>({})
   const [open, setOpen] = useState<OpenView | null>(null)
   const openId = useRef<string | null>(null)
@@ -47,14 +51,17 @@ export function usePhone(link: PhoneLink) {
 
   const load = useCallback(async () => {
     void reloadIfStale(link)
-    const [i, p, s, a, r, act] = await Promise.all([
+    const [i, p, s, a, r, act, pr] = await Promise.all([
       link.invoke('bridge:info') as Promise<Info>,
       window.gloss.projects.list(),
       window.gloss.sessions.list(),
       window.gloss.agents.list(),
       window.gloss.agents.rateLimits(),
-      link.invoke('bridge:activity') as Promise<Record<string, Activity>>
+      link.invoke('bridge:activity') as Promise<Record<string, Activity>>,
+      window.gloss.profiles.state().catch(() => null)
     ])
+    profileRef.current = pr?.current ?? null
+    setProfiles(pr)
     setInfo(i)
     setProjects(p)
     // Listed reviews show too (SPEC → Remote and mobile → Reviews); drafts aren't listed, as on the desktop.
@@ -131,7 +138,8 @@ export function usePhone(link: PhoneLink) {
     switch (event.type) {
       case 'session':
         // A draft review is open, not listed, until something is sent in it.
-        if (event.session.draft) setSessions((s) => s.filter((x) => x.id !== event.session.id))
+        // Only this phone's profile's sessions are listed.
+        if (event.session.draft || (profileRef.current !== null && (event.session.profile ?? 'default') !== profileRef.current)) setSessions((s) => s.filter((x) => x.id !== event.session.id))
         else setSessions((s) => upsert(s, event.session))
         setOpen((o) => o && o.session.id === event.session.id ? { ...o, session: event.session } : o)
         return
@@ -210,13 +218,18 @@ export function usePhone(link: PhoneLink) {
         setRateLimits((r) => ({ ...r, [event.agentId]: event.limits }))
         return
       case 'agents':
-        setAgents(event.agents)
+        // Listed for this phone's own profile, which the broadcast (the desktop's) may not be.
+        void window.gloss.agents.list().then(setAgents, () => {})
         return
       case 'projects':
         void window.gloss.projects.list().then(setProjects, () => {})
         return
+      case 'profiles':
+        // The phone's own profile may have changed: everything it lists depends on it.
+        void load().catch(() => {})
+        return
     }
-  }), [loadOpen])
+  }), [loadOpen, load])
 
   // Tells the desktop which session is on screen, so it doesn't push about it (SPEC → Remote and mobile).
   const openSessionId = open?.session.id ?? null
@@ -256,7 +269,17 @@ export function usePhone(link: PhoneLink) {
     return out
   }, [activity])
 
-  return { link: state, info, projects, sessions, agents, rateLimits, activity: shownActivity, open, openingId, setOpen, openSession, notice }
+  /** Switches this phone's profile, or an agent's account in it; the event that follows reloads the lists. */
+  const switchProfile = useCallback(async (id: string) => {
+    const next = await window.gloss.profiles.switch(id)
+    profileRef.current = next.current
+    setProfiles(next)
+  }, [])
+  const setAccount = useCallback(async (profileId: string, agent: string, accountId: string) => {
+    setProfiles(await window.gloss.profiles.setActive(profileId, agent, accountId))
+  }, [])
+
+  return { link: state, info, projects, sessions, agents, rateLimits, activity: shownActivity, open, openingId, setOpen, openSession, notice, profiles, switchProfile, setAccount }
 }
 
 export type Phone = ReturnType<typeof usePhone>

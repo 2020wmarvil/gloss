@@ -365,7 +365,8 @@ function sameLines(a: LineAnchor, b: LineAnchor): boolean {
 function Sessions({ phone, project, setProject, onOpen }: {
   phone: Phone; project: string | null; setProject(path: string): void; onOpen(id: string): void
 }): React.JSX.Element {
-  const [picker, setPicker] = useState<'projects' | 'agents' | 'newProject' | 'clone' | null>(null)
+  const [picker, setPicker] = useState<'projects' | 'agents' | 'newProject' | 'clone' | 'profiles' | null>(null)
+  const profile = phone.profiles?.profiles.find((p) => p.id === phone.profiles?.current)
   const [error, setError] = useState<string | null>(null)
   /** The session whose long-press menu is open. */
   const [menuFor, setMenuFor] = useState<Session | null>(null)
@@ -408,11 +409,16 @@ function Sessions({ phone, project, setProject, onOpen }: {
   const scroll = useScrollMemory(`sessions:${current?.path ?? ''}`)
   return (
     <>
-      <div className="m-proj">
+      <div className="m-proj" style={profile ? { ['--pc' as string]: profile.color } : undefined}>
         <span className="m-bead" />
         <button className="m-pick" onClick={() => setPicker('projects')} disabled={phone.projects.length === 0}>
           {current?.name ?? 'Gloss'} <ChevronDown size={16} />
         </button>
+        {profile && (
+          <button className="m-profile-pill" onClick={() => setPicker('profiles')} aria-label={`Profile: ${profile.name}`}>
+            <span className="m-profile-dot" />{profile.name}<ChevronDown size={12} />
+          </button>
+        )}
       </div>
       <div className="m-body m-scroll m-list" ref={scroll.ref} onScroll={scroll.onScroll}>
         <NotifyCard />
@@ -434,7 +440,12 @@ function Sessions({ phone, project, setProject, onOpen }: {
           onContextMenu={(e) => e.preventDefault()}
           disabled={creating || noVault}
           aria-busy={creating}
-          onClick={() => { if (!held.current) void create(phone.info?.defaultAgent ?? 'claude') }}
+          onClick={() => {
+            if (held.current) return
+            // The default agent, or the profile's first when the profile doesn't have it.
+            const preferred = phone.agents.find((a) => a.id === phone.info?.defaultAgent && !a.outsideProfile) ?? phone.agents.find((a) => !a.outsideProfile && a.available !== false)
+            void create(preferred?.id ?? phone.info?.defaultAgent ?? 'claude')
+          }}
         >
           {creating ? <><span className="m-spinner" />Starting…</> : <><Plus size={18} />{chats ? 'New chat' : 'New session'}</>}
         </button>
@@ -464,6 +475,9 @@ function Sessions({ phone, project, setProject, onOpen }: {
           </button>
         </Sheet>
       )}
+      {picker === 'profiles' && phone.profiles && (
+        <ProfileSheet phone={phone} onError={setError} onClose={() => setPicker(null)} agentName={agentName} />
+      )}
       {menuFor && <SessionActions s={menuFor} running={phone.activity[menuFor.id]?.turn !== undefined} onError={setError} onClose={() => setMenuFor(null)} />}
       {picker === 'newProject' && <NewProjectSheet onClose={() => setPicker(null)} onOpened={(path) => { setProject(path); setPicker(null) }} />}
       {picker === 'clone' && <CloneSheet onClose={() => setPicker(null)} onOpened={(path) => { setProject(path); setPicker(null) }} />}
@@ -490,6 +504,61 @@ function Sessions({ phone, project, setProject, onOpen }: {
 }
 
 /** New project from the phone (SPEC → Remote and mobile): a name, made in the desktop's projects folder. */
+/**
+ * The profile sheet (SPEC → Profiles → Phone): the profiles, then one row per agent with its
+ * active account; an agent's accounts open in the same sheet with a back row.
+ */
+function ProfileSheet({ phone, onClose, onError, agentName }: { phone: Phone; onClose(): void; onError(text: string): void; agentName(id: string): string }): React.JSX.Element | null {
+  const [agent, setAgent] = useState<string | null>(null)
+  const state = phone.profiles
+  const profile = state?.profiles.find((p) => p.id === state.current)
+  if (!state || !profile) return null
+  const run = (action: Promise<void>): void => {
+    onClose()
+    action.catch((err: unknown) => onError(errorText(err)))
+  }
+  if (agent && profile.agents[agent]) {
+    const entry = profile.agents[agent]
+    return (
+      <Sheet title={agentName(agent)} onClose={onClose}>
+        <button className="m-kv m-kv-btn" onClick={() => setAgent(null)}>
+          <ArrowLeft size={18} /><span className="m-k m-ink">Back</span>
+        </button>
+        {entry.accounts.map((a) => {
+          const st = state.status[`${profile.id}/${a.id}`]
+          const out = st?.signedIn === false || st?.hasKey === false
+          return (
+            <button key={a.id} className="m-kv m-kv-btn" onClick={() => run(a.id === entry.active ? Promise.resolve() : phone.setAccount(profile.id, agent, a.id))}>
+              <span className={out ? 'm-account-dot out' : 'm-account-dot'} title={out ? 'Signed out' : 'Ready'} />
+              <span className="m-k m-ink">{a.name}</span>
+              <span className="m-v">{a.id === entry.active && <Check size={16} className="m-accent" />}</span>
+            </button>
+          )
+        })}
+      </Sheet>
+    )
+  }
+  return (
+    <Sheet title="Profile" onClose={onClose}>
+      {state.profiles.map((p) => (
+        <button key={p.id} className="m-kv m-kv-btn" style={{ ['--pc' as string]: p.color }} onClick={() => run(p.id === profile.id ? Promise.resolve() : phone.switchProfile(p.id))}>
+          <span className="m-profile-dot" /><span className="m-k m-ink">{p.name}</span>
+          <span className="m-v">{p.id === profile.id && <Check size={16} className="m-accent" />}</span>
+        </button>
+      ))}
+      {Object.keys(profile.agents).map((id) => {
+        const entry = profile.agents[id]
+        return (
+          <button key={id} className="m-kv m-kv-btn m-kv-first" onClick={() => setAgent(id)}>
+            <span className="m-k m-ink">{agentName(id)}</span>
+            <span className="m-v">{entry.accounts.find((a) => a.id === entry.active)?.name}<ChevronRight size={16} /></span>
+          </button>
+        )
+      })}
+    </Sheet>
+  )
+}
+
 function NewProjectSheet({ onClose, onOpened }: { onClose(): void; onOpened(path: string): void }): React.JSX.Element {
   const [name, setName] = useState('')
   const [busy, setBusy] = useState(false)

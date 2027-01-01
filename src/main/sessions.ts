@@ -70,7 +70,7 @@ import { runComposerShell } from './composerShell'
 import { withoutWorktreeNote, worktreeNote } from '../shared/worktree'
 import { currentBranch, defaultBranch, mergeBase, pullRequestBase, readReviewDiff, readReviewFile, reviewCommits, workingFilePath } from './review'
 import { AUTO_CONTINUE_AGENTS, CONTINUE_AT_USAGE_LIMIT_PROMPT, DEFAULT_RESUME_BUFFER_MS, resolveUsageLimitFailure } from './usageLimit'
-import { DEFAULT_PROFILE_ID, parseRun, runId } from '../shared/profiles'
+import { DEFAULT_PROFILE_ID, parseRun, projectConflictMessage, runId } from '../shared/profiles'
 
 /** Instructions added to Gloss's own for a kind of session (SPEC → Agent instructions). */
 type InstructionKind = 'review' | 'chat'
@@ -123,7 +123,8 @@ export type SessionManagerDeps = {
   /** Whether the profile of a process (see runId) has its agent; every agent when omitted. */
   hasAgent?(run: string): boolean
   /** Promptless plan-usage lookup (Claude /usage or Codex rateLimits/read) to find reset timestamps. */
-  planUsage?(agentId: string, cwd: string): Promise<PlanUsage | null>
+  /** `run`: the agent process (see runId), whose account's limits these are. */
+  planUsage?(run: string, cwd: string): Promise<PlanUsage | null>
   /** Buffer past a reported usage-limit reset timestamp before auto-continuing (tests may set 0). */
   resumeBufferMs?: number
 }
@@ -339,8 +340,8 @@ export class SignInCancelledError extends Error {
 
 /** The folder is already a project of another profile (SPEC → Profiles); the window can switch to it. */
 export class ProjectInOtherProfileError extends Error {
-  constructor(readonly profile: string) {
-    super(`This folder is a project of another profile (${profile}).`)
+  constructor(readonly profile: string, readonly path: string) {
+    super(projectConflictMessage(profile, path))
   }
 }
 
@@ -1426,6 +1427,17 @@ export class SessionManager {
     this.detachClosed()
   }
 
+  /**
+   * The switch note (SPEC → Profiles): a grey line in each conversation of the agent process whose
+   * account changed, where its next turn will go out on the new account.
+   */
+  noteAccountSwitch(run: string, accountName: string): void {
+    for (const session of this.deps.store.listSessions()) {
+      if (session.draft || this.run(session) !== run || this.deps.store.countUserMessages(session.id) === 0) continue
+      this.deps.emit({ type: 'notice', sessionId: session.id, threadId: null, text: `Now on ${accountName}` })
+    }
+  }
+
   /** session/delete, remembering the id so a copy the agent lists again stays hidden (see agentSessions). */
   private deleteAgentSession(conn: AgentConnection, run: string, acpSessionId: string): Promise<void> {
     this.deps.store.addDeletedAgentSession(parseRun(run).agent, acpSessionId)
@@ -1938,7 +1950,7 @@ export class SessionManager {
     if (this.isChats(path)) return this.listProjects()[0]
     const known = this.listProjects().find((p) => samePath(p.path, path))
     const owner = this.projectProfile(path)
-    if (owner && owner !== this.currentProfile()) throw new ProjectInOtherProfileError(owner)
+    if (owner && owner !== this.currentProfile()) throw new ProjectInOtherProfileError(owner, known?.path ?? path)
     this.deps.store.addProject(known?.path ?? path, this.now(), this.currentProfile())
     return known ?? projectAt(path)
   }
@@ -2963,7 +2975,8 @@ export class SessionManager {
             cause,
             rateLimits: this.slot(this.run(session)).rateLimits,
             now: this.now(),
-            fetchPlanUsage: this.deps.planUsage
+            // Limits are the account's: this session's agent process (see runId).
+            fetchPlanUsage: this.deps.planUsage ? (_agent, cwd) => this.deps.planUsage!(this.run(session), cwd) : undefined
           })
           if (limit.isLimit) {
             let scheduled = false

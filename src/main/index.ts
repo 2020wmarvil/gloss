@@ -6,7 +6,7 @@ import { isAbsolute, join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { app, BrowserWindow, clipboard, dialog, globalShortcut, ipcMain, Menu, nativeImage, nativeTheme, Notification, powerMonitor, powerSaveBlocker, screen, shell, type WebContents } from 'electron'
 import { IPC, type AppBadge, type GlossEvent, type MainAction, type OpenCodeStatus, type PaneState } from '../shared/ipc'
-import type { Anchor, Attachment, Pin, Project, Session, StartOptions } from '../shared/types'
+import type { Anchor, Attachment, Pin, PlanUsage, Project, Session, StartOptions } from '../shared/types'
 import type { AnswerValue, RequestAnswer } from '../shared/requests'
 import { AgentConnection } from './acp'
 import { agentEnv, getAgentConfig, listAgents, type AgentConfig } from './agents'
@@ -168,9 +168,31 @@ async function withCli(config: AgentConfig, env: NodeJS.ProcessEnv): Promise<{ c
   return config.cli.env ? { config, env: { ...env, [config.cli.env]: cli } } : { config: { ...config, command: cli }, env }
 }
 const usage = new UsageSource(
-  async (cwd) => fetchClaudeUsage(cwd, await agentClis.resolve('claude', cliSetting('claude'))),
-  async (cwd) => fetchCodexUsage(cwd, await agentClis.resolve('codex', cliSetting('codex')))
+  async (cwd, env) => fetchClaudeUsage(cwd, await agentClis.resolve('claude', cliSetting('claude')), env),
+  async (cwd, env) => fetchCodexUsage(cwd, await agentClis.resolve('codex', cliSetting('codex')), env)
 )
+
+/**
+ * The usage popup's numbers for an agent process: its profile's active account's plan limits, or
+ * "billed per token" for an API key or cloud account (SPEC → Profiles).
+ */
+async function usageFor(run: string, cwd: string): Promise<PlanUsage | null> {
+  const { agent, profile: profileId } = parseRun(run)
+  const profile = settings?.state().global.profiles?.find((p) => p.id === profileId)
+  const account = profile ? activeAccount(profile, agent) : undefined
+  if (profile && !account) return null
+  if (account && account.kind !== 'subscription') {
+    return { plan: null, available: false, limits: [], extraUsage: null, account: account.name, ...(account.kind === 'apiKey' || account.kind === 'cloud' ? { perToken: true as const } : {}) }
+  }
+  let env: Record<string, string> | undefined
+  if (profile && account && !account.native) {
+    accounts.prepare(profile, agent, account)
+    const full = withAccountEnv(process.env, accounts.environment(profile, agent, account, credentials.get(profile.id, account.id)))
+    env = Object.fromEntries(Object.entries(full).filter((e): e is [string, string] => typeof e[1] === 'string'))
+  }
+  const result = await usage.get(run, cwd, env)
+  return result && account ? { ...result, account: account.name } : result
+}
 
 function isExternalUrl(url: string): boolean {
   try {
@@ -952,7 +974,7 @@ function registerIpc(manager: SessionManager, settingsFile: SettingsFile): void 
     const all = [...builtins, ...profiles.map((p) => ({ id: p.id, name: p.name })), ...[...missing].map((id) => ({ id, name: id, available: false, setupMessage: 'Restore this profile with the same ID in Settings > Agents to resume its conversations.' }))]
     // An agent the window's profile doesn't have can't start sessions there (SPEC → Profiles).
     const current = settingsFile.state().global.profiles?.find((p) => p.id === currentProfileId())
-    return current ? all.map((a) => current.agents[a.id] ? a : { ...a, available: false, setupMessage: `Not set up in the ${current.name} profile. Add it in Settings > Profiles.` }) : all
+    return current ? all.map((a) => current.agents[a.id] ? a : { ...a, available: false, outsideProfile: true as const, setupMessage: `Not set up in the ${current.name} profile. Add it in Settings > Profiles.` }) : all
   }
   const availability = new AgentAvailability((key) => openCode.check(key), (key, status) => {
     if (!quitting && (settingsFile.state().global.opencodeExecutable ?? '') === key) emit({ type: 'agents', agents: agentEntries(status) })
@@ -1261,7 +1283,7 @@ function registerIpc(manager: SessionManager, settingsFile: SettingsFile): void 
   share(IPC.sessionsPlanUsage, (id: unknown) => {
     const session = store!.getSession(str(id, 'id'))
     if (!session) throw new Error(`Unknown session ${String(id)}`)
-    return usage.get(session.agentId, session.cwd)
+    return usageFor(runId(session.agentId, session.profile ?? DEFAULT_PROFILE_ID), session.cwd)
   })
   ipcMain.handle(IPC.gitStatus, async (_e, cwd: unknown, sessionId: unknown) => {
     const path = str(cwd, 'cwd')
@@ -1558,7 +1580,18 @@ app.whenReady().then(async () => {
     takeSecrets: (raw) => takeSecrets(raw, credentials),
     onChange(next, previous) {
       emit({ type: 'settings', state: next })
-      for (const run of changedRuns(next.global.profiles, previous.global.profiles)) pendingRuns.add(run)
+      for (const run of changedRuns(next.global.profiles, previous.global.profiles)) {
+        pendingRuns.add(run)
+        usage.forget(run)
+      }
+      for (const profile of next.global.profiles ?? []) {
+        const before = previous.global.profiles?.find((p) => p.id === profile.id)
+        if (!before) continue
+        for (const agent of Object.keys(profile.agents)) {
+          const now = activeAccount(profile, agent)
+          if (now && before.agents[agent] && before.agents[agent].active !== now.id) sessions?.noteAccountSwitch(runId(agent, profile.id), now.name)
+        }
+      }
       if (pendingRuns.size) void applyAccountChanges()
       // An agent may edit the profiles in settings.json itself (SPEC → Profiles → Agent setup).
       if (profilesService && JSON.stringify(next.global.profiles) !== JSON.stringify(previous.global.profiles)) {
@@ -1672,7 +1705,7 @@ app.whenReady().then(async () => {
     mcpServers: () => settingsFile.state().global.mcpServers,
     mcpAskEnv: (sessionId) => mcpAsk.env(sessionId),
     autoContinueAtUsageLimit: () => settingsFile.state().global.autoContinueAtUsageLimit === true,
-    planUsage: (agentId, cwd) => usage.get(agentId, cwd),
+    planUsage: usageFor,
     permissionMode: (cwd) => {
       const state = settingsFile.state()
       const project = projectSettings(state.projects, cwd).permissionMode
