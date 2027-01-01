@@ -6,6 +6,8 @@ import { INCOGNITO_PROMPT } from '../shared/incognito'
 export type AgentConfig = {
   id: string
   name: string
+  /** The profile whose account the process runs as (SPEC → Profiles); Default when omitted. */
+  profile?: string
   command: string
   args: string[]
   env?: Record<string, string>

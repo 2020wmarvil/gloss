@@ -38,7 +38,34 @@ export function claudeForkBoundary(entries: Entry[], targetUuid: string): string
  * active-history entries, which can't name a cancelled turn's last entry or a point
  * before a compaction. Returns the new session's id, or null when nothing would be kept.
  */
-export async function forkClaude(acpSessionId: string, cwd: string, targetUuid: string): Promise<string | null> {
+export async function forkClaude(acpSessionId: string, cwd: string, targetUuid: string, configDir?: string): Promise<string | null> {
+  return withClaudeConfigDir(configDir, () => forkClaudeHere(acpSessionId, cwd, targetUuid))
+}
+
+let configDirQueue: Promise<unknown> = Promise.resolve()
+
+/**
+ * Runs `op` with CLAUDE_CONFIG_DIR set to `dir`: the Agent SDK's session functions read the
+ * transcripts of the config folder in Gloss's own environment and take no folder option. One
+ * at a time, so two profiles' forks never see each other's folder.
+ */
+export function withClaudeConfigDir<T>(dir: string | undefined, op: () => Promise<T>): Promise<T> {
+  if (dir === undefined || dir === process.env.CLAUDE_CONFIG_DIR) return op()
+  const run = configDirQueue.then(async () => {
+    const before = process.env.CLAUDE_CONFIG_DIR
+    process.env.CLAUDE_CONFIG_DIR = dir
+    try {
+      return await op()
+    } finally {
+      if (before === undefined) delete process.env.CLAUDE_CONFIG_DIR
+      else process.env.CLAUDE_CONFIG_DIR = before
+    }
+  })
+  configDirQueue = run.catch(() => {})
+  return run
+}
+
+async function forkClaudeHere(acpSessionId: string, cwd: string, targetUuid: string): Promise<string | null> {
   const { forkSession, importSessionToStore } = await import('@anthropic-ai/claude-agent-sdk')
   // Every branch, not just the active one: a compaction leaves the earlier history off it.
   const entries: Entry[] = []

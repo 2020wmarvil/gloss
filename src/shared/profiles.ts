@@ -1,0 +1,229 @@
+// Profiles and accounts (SPEC → Profiles): their types, validation and JSON Schema.
+// A profile is a data boundary: its agents, each with its accounts, and its own projects.
+// Secrets never live here (settings.json may be pushed to git); they go in credentials.json.
+// Pure data, no Node or DOM imports.
+
+import { PROFILE_ID as CUSTOM_AGENT_ID } from './agentProfiles'
+
+export type AccountKind = 'subscription' | 'apiKey' | 'cloud' | 'env'
+
+export type CloudProvider = 'bedrock' | 'vertex' | 'foundry'
+
+export type Account = {
+  id: string
+  name: string
+  kind: AccountKind
+  /**
+   * Uses the agent's own login and history folder (`~/.claude`, `~/.codex`), as Gloss did before
+   * profiles. Only the Default profile of an upgraded install has these, one per agent.
+   */
+  native?: boolean
+  /** apiKey, cloud: the name of a variable in Gloss's environment holding the key, instead of a key in credentials.json. */
+  keyEnv?: string
+  /** cloud */
+  provider?: CloudProvider
+  /** cloud: AWS region (Bedrock) or Google Cloud region (Vertex). */
+  region?: string
+  /** cloud, Bedrock: an AWS profile in ~/.aws; without it the key comes from credentials.json or `keyEnv`. */
+  awsProfile?: string
+  /** cloud, Vertex: the Google Cloud project; credentials come from the gcloud login. */
+  project?: string
+  /** cloud, Foundry: the Azure resource name. */
+  resource?: string
+  /** env: the variables' names; their values are in credentials.json. */
+  variables?: string[]
+}
+
+export type ProfileAgent = {
+  /** The account every session of this agent in the profile uses. */
+  active: string
+  accounts: Account[]
+}
+
+export type Profile = {
+  id: string
+  name: string
+  /** `#rrggbb` */
+  color: string
+  /** Keyed by agent id: a built-in agent or a custom agent (`custom:...`). */
+  agents: Record<string, ProfileAgent>
+}
+
+/** The profile every install starts with, and the one existing projects and sessions belong to. */
+export const DEFAULT_PROFILE_ID = 'default'
+export const DEFAULT_PROFILE_COLOR = '#8a867d'
+
+export const BUILT_IN_AGENTS = ['claude', 'codex', 'antigravity', 'opencode'] as const
+
+export const ID = /^[a-z0-9][a-z0-9-]{0,63}$/
+const COLOR = /^#[0-9a-fA-F]{6}$/
+const ENV_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/
+/** Names that look like they hold a secret; the UI masks their values (display only). */
+export const SECRET_NAME = /KEY|TOKEN|SECRET|PASSWORD/i
+
+/**
+ * The kinds of account each agent takes. OpenCode and custom agents manage their providers in
+ * their own config, so they take variables only. Antigravity's subscription and cloud accounts
+ * aren't built yet.
+ */
+export function accountKinds(agent: string): readonly AccountKind[] {
+  if (agent === 'claude') return ['subscription', 'apiKey', 'cloud', 'env']
+  if (agent === 'codex') return ['subscription', 'apiKey', 'env']
+  return ['env']
+}
+
+export function isAgentId(agent: string): boolean {
+  return (BUILT_IN_AGENTS as readonly string[]).includes(agent) || CUSTOM_AGENT_ID.test(agent)
+}
+
+function isObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+}
+
+const optionalString = (a: Record<string, unknown>, key: string): boolean => a[key] === undefined || (typeof a[key] === 'string' && (a[key] as string).trim() !== '')
+
+function accountError(agent: string, value: unknown): string | null {
+  if (!isObject(value)) return 'expected an account object'
+  const a = value
+  if (typeof a.id !== 'string' || !ID.test(a.id)) return 'account id must be lowercase letters, digits or hyphens'
+  if (typeof a.name !== 'string' || !a.name.trim()) return `account ${a.id}: enter a name`
+  if (!accountKinds(agent).includes(a.kind as AccountKind)) return `account ${a.id}: kind must be one of ${accountKinds(agent).join(', ')}`
+  if ('apiKey' in a || 'env' in a || 'key' in a || 'token' in a) return `account ${a.id}: secrets belong in credentials.json, not settings.json`
+  if (a.native !== undefined && typeof a.native !== 'boolean') return `account ${a.id}: native must be true or false`
+  if (a.native && a.kind !== 'subscription' && accountKinds(agent).includes('subscription')) return `account ${a.id}: only a subscription account can be native`
+  for (const key of ['region', 'awsProfile', 'project', 'resource']) if (!optionalString(a, key)) return `account ${a.id}: ${key} must be a non-empty string`
+  if (a.keyEnv !== undefined && (typeof a.keyEnv !== 'string' || !ENV_NAME.test(a.keyEnv))) return `account ${a.id}: keyEnv must be a variable name`
+  if (a.kind === 'cloud') {
+    if (!['bedrock', 'vertex', 'foundry'].includes(a.provider as string)) return `account ${a.id}: provider must be bedrock, vertex or foundry`
+    if (a.provider !== 'foundry' && typeof a.region !== 'string') return `account ${a.id}: enter a region`
+    if (a.provider === 'vertex' && typeof a.project !== 'string') return `account ${a.id}: enter a Google Cloud project`
+    if (a.provider === 'foundry' && typeof a.resource !== 'string') return `account ${a.id}: enter an Azure resource`
+  } else if (a.provider !== undefined) return `account ${a.id}: provider is only for cloud accounts`
+  if (a.variables !== undefined) {
+    if (a.kind !== 'env') return `account ${a.id}: variables are only for env accounts`
+    if (!Array.isArray(a.variables) || a.variables.some((v) => typeof v !== 'string' || !ENV_NAME.test(v))) return `account ${a.id}: variables must be a list of variable names`
+    if (new Set(a.variables.map((v: string) => v.toUpperCase())).size !== a.variables.length) return `account ${a.id}: a variable is listed twice`
+  }
+  return null
+}
+
+function profileError(value: unknown): string | null {
+  if (!isObject(value)) return 'expected a profile object'
+  const p = value
+  if (typeof p.id !== 'string' || !ID.test(p.id)) return 'profile id must be lowercase letters, digits or hyphens'
+  if (typeof p.name !== 'string' || !p.name.trim()) return `profile ${p.id}: enter a name`
+  if (typeof p.color !== 'string' || !COLOR.test(p.color)) return `profile ${p.id}: color must be #rrggbb`
+  if (!isObject(p.agents)) return `profile ${p.id}: agents must be an object keyed by agent id`
+  const accountIds = new Set<string>()
+  const names = new Set<string>()
+  for (const [agent, entry] of Object.entries(p.agents)) {
+    if (!isAgentId(agent)) return `profile ${p.id}: unknown agent ${agent}`
+    if (!isObject(entry) || !Array.isArray(entry.accounts)) return `profile ${p.id}, ${agent}: expected { active, accounts }`
+    if (entry.accounts.length === 0) return `profile ${p.id}, ${agent}: an agent needs at least one account`
+    for (const account of entry.accounts) {
+      const error = accountError(agent, account)
+      if (error) return `profile ${p.id}, ${agent}: ${error}`
+      const a = account as Account
+      if (accountIds.has(a.id)) return `profile ${p.id}: account id ${a.id} is used twice`
+      accountIds.add(a.id)
+      const name = a.name.trim().toLowerCase()
+      if (names.has(name)) return `profile ${p.id}: two accounts are named ${a.name.trim()}`
+      names.add(name)
+    }
+    if (entry.accounts.filter((a: Account) => a.native).length > 1) return `profile ${p.id}, ${agent}: only one account can be native`
+    if (!entry.accounts.some((a: Account) => a.id === entry.active)) return `profile ${p.id}, ${agent}: active must name one of its accounts`
+  }
+  return null
+}
+
+/** Why `value` isn't a valid `profiles` setting, or null if it is. */
+export function profilesError(value: unknown): string | null {
+  if (!Array.isArray(value)) return 'expected an array of profiles'
+  if (value.length === 0) return 'keep at least one profile'
+  const ids = new Set<string>()
+  const native = new Map<string, string>()
+  for (const p of value) {
+    const error = profileError(p)
+    if (error) return error
+    const profile = p as Profile
+    if (ids.has(profile.id)) return `profile id ${profile.id} is used twice`
+    ids.add(profile.id)
+    // The agent's own folder holds one history: two profiles sharing it would share their data.
+    for (const [agent, entry] of Object.entries(profile.agents)) {
+      if (!entry.accounts.some((a) => a.native)) continue
+      const other = native.get(agent)
+      if (other) return `profiles ${other} and ${profile.id} both have a native ${agent} account; only one profile can use the agent's own folder`
+      native.set(agent, profile.id)
+    }
+  }
+  return null
+}
+
+/** The active account of an agent in a profile, if the profile has the agent. */
+export function activeAccount(profile: Profile | undefined, agent: string): Account | undefined {
+  const entry = profile?.agents[agent]
+  return entry?.accounts.find((a) => a.id === entry.active)
+}
+
+const idPattern = ID.source
+
+/** The JSON Schema for the `profiles` setting. */
+export const profilesSchema = {
+  type: 'array',
+  minItems: 1,
+  items: {
+    type: 'object',
+    required: ['id', 'name', 'color', 'agents'],
+    properties: {
+      id: { type: 'string', pattern: idPattern },
+      name: { type: 'string', minLength: 1 },
+      color: { type: 'string', pattern: COLOR.source },
+      agents: {
+        type: 'object',
+        propertyNames: { pattern: `^(claude|codex|antigravity|opencode|${CUSTOM_AGENT_ID.source.slice(1, -1)})$` },
+        additionalProperties: {
+          type: 'object',
+          required: ['active', 'accounts'],
+          properties: {
+            active: { type: 'string', pattern: idPattern },
+            accounts: {
+              type: 'array',
+              minItems: 1,
+              items: {
+                type: 'object',
+                required: ['id', 'name', 'kind'],
+                properties: {
+                  id: { type: 'string', pattern: idPattern },
+                  name: { type: 'string', minLength: 1 },
+                  kind: { enum: ['subscription', 'apiKey', 'cloud', 'env'] },
+                  native: { type: 'boolean', description: "Uses the agent's own login and history folder." },
+                  keyEnv: { type: 'string', pattern: ENV_NAME.source, description: "A variable in Gloss's environment holding the key, instead of credentials.json." },
+                  provider: { enum: ['bedrock', 'vertex', 'foundry'] },
+                  region: { type: 'string' },
+                  awsProfile: { type: 'string' },
+                  project: { type: 'string' },
+                  resource: { type: 'string' },
+                  variables: { type: 'array', items: { type: 'string', pattern: ENV_NAME.source }, description: 'Variable names; their values are in credentials.json.' }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}
+
+/**
+ * An agent process's id: one process per agent and profile, since each profile's agent runs as
+ * that profile's account. Default's keeps the plain agent id, as before profiles.
+ */
+export function runId(agent: string, profile: string = DEFAULT_PROFILE_ID): string {
+  return profile === DEFAULT_PROFILE_ID ? agent : `${agent}@${profile}`
+}
+
+/** The agent and profile of a process id made by `runId`. */
+export function parseRun(run: string): { agent: string; profile: string } {
+  const at = run.lastIndexOf('@')
+  return at < 0 ? { agent: run, profile: DEFAULT_PROFILE_ID } : { agent: run.slice(0, at), profile: run.slice(at + 1) }
+}

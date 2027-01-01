@@ -5,6 +5,7 @@ import { DatabaseSync } from 'node:sqlite'
 import type { SearchRequest, SearchResponse, SearchResult } from '../shared/search'
 import { sameFolder } from '../shared/paths'
 import type { Anchor, Attachment, Device, Finding, Message, Plan, PlanEntry, Session, Thread, ToolCall, TurnOutcome } from '../shared/types'
+import { DEFAULT_PROFILE_ID } from '../shared/profiles'
 
 // Append-only. Each entry upgrades the schema by one version (PRAGMA user_version).
 const MIGRATIONS: (string | ((db: DatabaseSync) => void))[] = [
@@ -261,6 +262,11 @@ const MIGRATIONS: (string | ((db: DatabaseSync) => void))[] = [
   // An incognito session: sealed off from the machine (SPEC → Incognito chats).
   (db) => {
     if (!db.prepare('PRAGMA table_info(sessions)').all().some((c) => c.name === 'incognito')) db.exec('ALTER TABLE sessions ADD COLUMN incognito INTEGER')
+  },
+  // Profiles (SPEC → Profiles): NULL is Default, which everything before them belongs to.
+  (db) => {
+    if (!db.prepare('PRAGMA table_info(sessions)').all().some((c) => c.name === 'profile')) db.exec('ALTER TABLE sessions ADD COLUMN profile TEXT')
+    if (!db.prepare('PRAGMA table_info(projects)').all().some((c) => c.name === 'profile')) db.exec('ALTER TABLE projects ADD COLUMN profile TEXT')
   }
 ]
 
@@ -301,6 +307,7 @@ function toSession(r: Row): Session {
       : {}),
     ...(r.draft ? { draft: true as const } : {}),
     ...(r.project != null ? { project: r.project as string } : {}),
+    ...(r.profile != null && r.profile !== DEFAULT_PROFILE_ID ? { profile: r.profile as string } : {}),
     ...(r.fork_thread != null ? { forkOf: { sessionId: r.fork_session as string, threadId: r.fork_thread as string } } : {})
   }
 }
@@ -504,7 +511,7 @@ export class Store {
   insertSession(s: Session): void {
     this.db
       .prepare(
-        'INSERT INTO sessions (id, agent_id, acp_session_id, cwd, title, created_at, title_set, review_base, review_head, draft, project, fork_session, fork_thread, incognito) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
+        'INSERT INTO sessions (id, agent_id, acp_session_id, cwd, title, created_at, title_set, review_base, review_head, draft, project, fork_session, fork_thread, incognito, profile) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
       )
       .run(
         s.id,
@@ -520,7 +527,8 @@ export class Store {
         s.project ?? null,
         s.forkOf?.sessionId ?? null,
         s.forkOf?.threadId ?? null,
-        s.incognito ? 1 : null
+        s.incognito ? 1 : null,
+        s.profile && s.profile !== DEFAULT_PROFILE_ID ? s.profile : null
       )
   }
 
@@ -920,19 +928,25 @@ export class Store {
 
   // Projects (folders opened in Gloss; folders of sessions count too)
 
-  addProject(path: string, addedAt: number): void {
-    this.db.prepare('INSERT OR IGNORE INTO projects (path, added_at) VALUES (?, ?)').run(path, addedAt)
+  /** A folder is a project of one profile only (SPEC → Profiles); adding it again keeps its profile. */
+  addProject(path: string, addedAt: number, profile: string = DEFAULT_PROFILE_ID): void {
+    this.db.prepare('INSERT OR IGNORE INTO projects (path, added_at, profile) VALUES (?, ?, ?)').run(path, addedAt, profile === DEFAULT_PROFILE_ID ? null : profile)
   }
 
   removeProject(path: string): void {
     this.db.prepare('DELETE FROM projects WHERE path = ?').run(path)
   }
 
-  listProjects(): { path: string; addedAt: number }[] {
+  listProjects(): { path: string; addedAt: number; profile: string }[] {
     return this.db
       .prepare('SELECT * FROM projects ORDER BY added_at DESC')
       .all()
-      .map((r) => ({ path: (r as Row).path as string, addedAt: Number((r as Row).added_at) }))
+      .map((r) => ({ path: (r as Row).path as string, addedAt: Number((r as Row).added_at), profile: ((r as Row).profile as string | null) ?? DEFAULT_PROFILE_ID }))
+  }
+
+  /** The agents Gloss has run sessions of, for adopting their logins into Default (SPEC → Profiles → Upgrading). */
+  usedAgents(): string[] {
+    return this.db.prepare('SELECT DISTINCT agent_id FROM sessions ORDER BY agent_id').all().map((r) => (r as Row).agent_id as string)
   }
 
   // Threads

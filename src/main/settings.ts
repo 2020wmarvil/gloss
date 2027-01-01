@@ -7,6 +7,7 @@ import { join, resolve } from 'node:path'
 import { normalizeShortcut } from '../shared/shortcut'
 import { mcpError } from '../shared/mcp'
 import { PROFILE_ID, profilesError } from '../shared/agentProfiles'
+import { profilesError as accountProfilesError, profilesSchema } from '../shared/profiles'
 import type { SettingsPatch, SettingsState } from '../shared/ipc'
 import {
   DEFAULT_CAPTURE_SHORTCUT,
@@ -64,6 +65,7 @@ function checkValue(field: SettingField, value: unknown): string | null {
   switch (field.type) {
     case 'bindings': return null // Per-command errors are resolved without rejecting unrelated settings.
     case 'profiles': return profilesError(value)
+    case 'accountProfiles': return accountProfilesError(value)
     case 'agent': return typeof value === 'string' && (['claude', 'codex', 'antigravity', 'opencode'].includes(value) || PROFILE_ID.test(value)) ? null : 'expected a built-in agent or custom profile ID'
     case 'mcp': return mcpError(value)
     case 'boolean':
@@ -148,7 +150,7 @@ export function settingsSchema(defaults: GlobalSettings): object {
       fields(scope).map((f) => [
         f.key,
         {
-          ...(f.type === 'bindings' ? { type: 'object', additionalProperties: false, properties: Object.fromEntries(COMMANDS.filter(c => c.editable).map(c => [c.id, { type: 'string', description: c.label }])) } : f.type === 'mcp' ? mcpSchema : f.type === 'profiles' ? profileSchema : f.type === 'agent' ? { type: 'string', pattern: '^(claude|codex|opencode|custom:[a-z0-9][a-z0-9-]{0,63})$' } : f.type === 'port' ? { type: 'integer', minimum: 1024, maximum: 65535 } : f.type === 'percent' ? { type: 'number', minimum: 0, maximum: 100 } : { type: f.type === 'enum' || f.type === 'shortcut' ? 'string' : f.type }),
+          ...(f.type === 'bindings' ? { type: 'object', additionalProperties: false, properties: Object.fromEntries(COMMANDS.filter(c => c.editable).map(c => [c.id, { type: 'string', description: c.label }])) } : f.type === 'mcp' ? mcpSchema : f.type === 'profiles' ? profileSchema : f.type === 'accountProfiles' ? profilesSchema : f.type === 'agent' ? { type: 'string', pattern: '^(claude|codex|opencode|custom:[a-z0-9][a-z0-9-]{0,63})$' } : f.type === 'port' ? { type: 'integer', minimum: 1024, maximum: 65535 } : f.type === 'percent' ? { type: 'number', minimum: 0, maximum: 100 } : { type: f.type === 'enum' || f.type === 'shortcut' ? 'string' : f.type }),
           ...(f.options && f.type !== 'agent' ? { enum: f.options.map((o) => o.value) } : {}),
           description: f.description,
           default: defaultsFor?.[f.key]
@@ -214,6 +216,11 @@ type Options = {
   defaults: GlobalSettings
   /** Called whenever the settings or the error change. */
   onChange?(next: SettingsState, prev: SettingsState): void
+  /**
+   * Moves secrets found in the parsed file elsewhere, changing it in place (SPEC → Profiles →
+   * Secrets). Returns a warning when it moved any; the file is then rewritten without them.
+   */
+  takeSecrets?(raw: Raw): string | null
 }
 
 /**
@@ -290,10 +297,26 @@ export class SettingsFile {
       this.apply({ ...this.current, error: `${SETTINGS_FILE} is missing. Saving a setting here recreates it.` })
       return
     }
+    let moved: string | null = null
+    if (this.opts.takeSecrets) {
+      try {
+        const raw: unknown = JSON.parse(text)
+        if (isObject(raw)) moved = this.opts.takeSecrets(raw)
+        if (moved) {
+          text = serialize(raw as Raw)
+          writeFileSync(this.path, text)
+          this.lastText = text
+        }
+      } catch (err) {
+        // Invalid JSON is reported by parseSettings below; a failed move keeps the file as it is.
+        if (!(err instanceof SyntaxError)) moved = err instanceof Error ? err.message : String(err)
+      }
+    }
     const parsed = parseSettings(text, this.opts.defaults)
+    const warning = [parsed.ok ? parsed.warning : undefined, moved].filter(Boolean).join('\n') || null
     this.apply(
       parsed.ok
-        ? { path: this.path, global: parsed.global, projects: parsed.projects, error: parsed.warning ?? null }
+        ? { path: this.path, global: parsed.global, projects: parsed.projects, error: warning }
         : { ...this.current, error: parsed.error }
     )
   }

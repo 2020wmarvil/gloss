@@ -35,6 +35,8 @@ export type Session = {
   project?: string
   /** A fork thread's own session (SPEC → Fork threads): never listed, shown as that thread of its parent. */
   forkOf?: { sessionId: string; threadId: string }
+  /** The profile the session belongs to (SPEC → Profiles); absent for Default. */
+  profile?: string
 }
 
 /** How New session starts one. `incognito`: sealed off from the machine (SPEC → Incognito chats). */

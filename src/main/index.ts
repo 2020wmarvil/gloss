@@ -45,6 +45,10 @@ import { chatsFolder, DEFAULT_SECOND_BRAIN } from '../shared/chats'
 import { previewMcpImport } from './mcp-import'
 import { OpenCodeSupport } from './opencode'
 import { AgentProfileSupport } from './agentProfiles'
+import { Credentials, takeSecrets } from './credentials'
+import { Accounts, withAccountEnv } from './accounts'
+import { CurrentProfile, initialProfiles } from './profileSetup'
+import { activeAccount, DEFAULT_PROFILE_ID, parseRun, runId, type Profile } from '../shared/profiles'
 import { PluginLibrary } from './plugins'
 import { PluginRefresh } from './pluginRefresh'
 import { AgentAvailability } from './agentAvailability'
@@ -68,6 +72,59 @@ let quitting = false
 let openCode: OpenCodeSupport
 let openCodeRestartPending = false
 let profileSupport: AgentProfileSupport
+let credentials: Credentials
+let accounts: Accounts
+let currentProfile: CurrentProfile
+/** Agent processes (`runId`) whose account changed while they were busy: restarted when their turns end. */
+const pendingRuns = new Set<string>()
+
+/** Restarts the processes whose account changed, once they are idle (SPEC → Profiles: switching takes effect on the next turn). */
+async function applyAccountChanges(): Promise<void> {
+  for (const run of [...pendingRuns]) {
+    if (!sessions || await sessions.restartIdleAgent(run, true)) pendingRuns.delete(run)
+  }
+}
+
+/** The profiles in settings; Default alone until Gloss has written them. */
+function profileList(): Profile[] {
+  return settings?.state().global.profiles ?? initialProfiles({ upgraded: false, usedAgents: [], defaultAgent: 'claude', agentName: (id) => id })
+}
+
+/** The main window's profile id. */
+function currentProfileId(): string {
+  return currentProfile.get(profileList())?.id ?? DEFAULT_PROFILE_ID
+}
+
+/**
+ * The environment an agent process runs in: Gloss's own, with the variables of its profile's
+ * active account for that agent (SPEC → Profiles). Throws when the agent isn't in the profile.
+ */
+function accountEnv(config: AgentConfig): NodeJS.ProcessEnv {
+  const base = agentEnv(config)
+  const profiles = settings?.state().global.profiles
+  // Before Gloss wrote the profiles, agents run as they always did.
+  if (!profiles) return base
+  const id = config.profile ?? DEFAULT_PROFILE_ID
+  const profile = profiles.find((p) => p.id === id)
+  if (!profile) throw new Error(`The profile ${id} no longer exists. Its sessions can't run until a profile with that id is back in Settings > Profiles.`)
+  const account = activeAccount(profile, config.id)
+  if (!account) throw new Error(`${config.name} isn't set up in the ${profile.name} profile. Add it in Settings > Profiles.`)
+  accounts.prepare(profile, config.id, account)
+  return withAccountEnv(base, accounts.environment(profile, config.id, account, credentials.get(profile.id, account.id)))
+}
+
+/** The processes whose account a settings change switched or edited, by `runId`. */
+function changedRuns(next: Profile[] | undefined, previous: Profile[] | undefined): string[] {
+  const runs: string[] = []
+  for (const profile of [...(next ?? []), ...(previous ?? [])]) {
+    const before = previous?.find((p) => p.id === profile.id)
+    const after = next?.find((p) => p.id === profile.id)
+    for (const agent of new Set([...Object.keys(before?.agents ?? {}), ...Object.keys(after?.agents ?? {})])) {
+      if (JSON.stringify(activeAccount(before, agent)) !== JSON.stringify(activeAccount(after, agent))) runs.push(runId(agent, profile.id))
+    }
+  }
+  return [...new Set(runs)]
+}
 const appliedProfiles = new Map<string, AgentProfile>()
 const pendingProfiles = new Set<string>()
 let applyingProfiles = false
@@ -534,6 +591,7 @@ function emit(event: GlossEvent): void {
     void sessions?.restartIdleAgent('opencode').then((restarted) => { if (restarted) openCodeRestartPending = false })
   }
   if (event.type === 'turnEnd' && pendingProfiles.size) void applyProfileChanges()
+  if (event.type === 'turnEnd' && pendingRuns.size) void applyAccountChanges()
   if (event.type === 'turnEnd') pluginRefresh.retry()
 }
 
@@ -889,7 +947,10 @@ function registerIpc(manager: SessionManager, settingsFile: SettingsFile): void 
     const missing = new Set(manager.listSessions().map((s) => s.agentId).filter((id) => id.startsWith('custom:') && !profiles.some((p) => p.id === id)))
     const defaultId = settingsFile.state().global.defaultAgent
     if (defaultId.startsWith('custom:') && !profiles.some((p) => p.id === defaultId)) missing.add(defaultId)
-    return [...builtins, ...profiles.map((p) => ({ id: p.id, name: p.name })), ...[...missing].map((id) => ({ id, name: id, available: false, setupMessage: 'Restore this profile with the same ID in Settings > Agents to resume its conversations.' }))]
+    const all = [...builtins, ...profiles.map((p) => ({ id: p.id, name: p.name })), ...[...missing].map((id) => ({ id, name: id, available: false, setupMessage: 'Restore this profile with the same ID in Settings > Agents to resume its conversations.' }))]
+    // An agent the window's profile doesn't have can't start sessions there (SPEC → Profiles).
+    const current = settingsFile.state().global.profiles?.find((p) => p.id === currentProfileId())
+    return current ? all.map((a) => current.agents[a.id] ? a : { ...a, available: false, setupMessage: `Not set up in the ${current.name} profile. Add it in Settings > Profiles.` }) : all
   }
   const availability = new AgentAvailability((key) => openCode.check(key), (key, status) => {
     if (!quitting && (settingsFile.state().global.opencodeExecutable ?? '') === key) emit({ type: 'agents', agents: agentEntries(status) })
@@ -1434,12 +1495,18 @@ app.whenReady().then(async () => {
   const dataDir = app.getPath('userData')
   openCode = new OpenCodeSupport(dataDir)
   profileSupport = new AgentProfileSupport(dataDir)
+  credentials = new Credentials(dataDir)
+  accounts = new Accounts({ dataDir })
+  currentProfile = new CurrentProfile(dataDir)
   store = new Store(join(dataDir, 'gloss.db'))
   const settingsFile = new SettingsFile({
     dir: dataDir,
     defaults: { defaultAgent: 'claude', theme: 'system', sessionOrder: 'created', turnEndSound: true, permissionMode: 'bypass', externalEditor: DEFAULT_EXTERNAL_EDITOR, mcpServers: [], captureShortcut: DEFAULT_CAPTURE_SHORTCUT, reviewWindow: true, phoneAccess: false, phonePort: 8443, closeToTray: true, startAtLogin: false, keepAwake: false, autoContinueAtUsageLimit: false },
+    takeSecrets: (raw) => takeSecrets(raw, credentials),
     onChange(next, previous) {
       emit({ type: 'settings', state: next })
+      for (const run of changedRuns(next.global.profiles, previous.global.profiles)) pendingRuns.add(run)
+      if (pendingRuns.size) void applyAccountChanges()
       // Fires nativeTheme's 'updated', which recolors the window controls.
       if (next.global.theme !== previous.global.theme) nativeTheme.themeSource = next.global.theme
       shortcutBindings = next.global.shortcuts ?? {}
@@ -1469,6 +1536,23 @@ app.whenReady().then(async () => {
   })
   settings = settingsFile
   settingsFile.load()
+  // The first start with profiles writes them (SPEC → Profiles → Upgrading): an upgraded install's
+  // Default adopts the agents it used, with their own logins and history; a new one's is empty.
+  if (settingsFile.state().global.profiles === undefined) {
+    const names = new Map([...listAgents(), ...(settingsFile.state().global.agentProfiles ?? [])].map((a) => [a.id, a.name]))
+    const profiles = initialProfiles({
+      upgraded: store.listSessions({ forks: true }).length > 0 || store.listProjects().length > 0,
+      usedAgents: store.usedAgents(),
+      customAgents: (settingsFile.state().global.agentProfiles ?? []).map((a) => a.id),
+      defaultAgent: settingsFile.state().global.defaultAgent,
+      agentName: (id) => names.get(id) ?? id
+    })
+    try {
+      settingsFile.update({ global: { profiles } })
+    } catch (err) {
+      console.error('[gloss] could not write the first profiles to settings.json', err)
+    }
+  }
   // Only installed copies update, and unsigned macOS builds can't (SPEC → Shipping).
   const updateLimit = !app.isPackaged ? 'dev' : process.platform === 'darwin' ? 'mac' : undefined
   updates = new Updates(app.getVersion(), updateLimit ? null : autoUpdater, (state) => emit({ type: 'updates', state }), updateLimit)
@@ -1491,13 +1575,24 @@ app.whenReady().then(async () => {
   sessions = new SessionManager({
     store,
     emit,
-    getAgentConfig: (id) => pluginLibrary!.configureAgent(id === 'opencode'
-      ? openCode.config(settingsFile.state().global.opencodeExecutable)
-      : id.startsWith('custom:') ? (() => {
-        const profile = appliedProfiles.get(id)
-        if (!profile) throw new Error('This agent profile was removed. Restore it with the same ID in Settings > Agents to resume this conversation.')
-        return profileSupport.config(profile)
-      })() : getAgentConfig(id)),
+    // `run` names the agent and the profile whose account it runs as (see runId).
+    getAgentConfig: (run) => {
+      const { agent: id, profile } = parseRun(run)
+      const config = pluginLibrary!.configureAgent(id === 'opencode'
+        ? openCode.config(settingsFile.state().global.opencodeExecutable)
+        : id.startsWith('custom:') ? (() => {
+          const custom = appliedProfiles.get(id)
+          if (!custom) throw new Error('This agent profile was removed. Restore it with the same ID in Settings > Agents to resume this conversation.')
+          return profileSupport.config(custom)
+        })() : getAgentConfig(id))
+      return profile === DEFAULT_PROFILE_ID ? config : { ...config, profile }
+    },
+    currentProfile: currentProfileId,
+    hasAgent: (run) => {
+      const { agent, profile } = parseRun(run)
+      const profiles = settingsFile.state().global.profiles
+      return !profiles || !!profiles.find((p) => p.id === profile)?.agents[agent]
+    },
     mcpServers: () => settingsFile.state().global.mcpServers,
     mcpAskEnv: (sessionId) => mcpAsk.env(sessionId),
     autoContinueAtUsageLimit: () => settingsFile.state().global.autoContinueAtUsageLimit === true,
@@ -1507,7 +1602,7 @@ app.whenReady().then(async () => {
       const project = projectSettings(state.projects, cwd).permissionMode
       return project && project !== 'inherit' ? project : state.global.permissionMode
     },
-    agentEnv: (config) => agentEnv(config),
+    agentEnv: accountEnv,
     withCli,
     connect: async (config, env, handlers) => {
       const launch = await withCli(config, env)
