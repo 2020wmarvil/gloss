@@ -1188,11 +1188,8 @@ button.new-session-agents {
   gap: 1px;
 }
 
-/* Profiles (SPEC → Profiles; docs/mocks/profiles.html). The profile's color runs along the
-   sidebar's top edge; its row is the last one, behind a hairline. */
-.sidebar.profiled {
-  border-top: 2px solid var(--pc);
-}
+/* Profiles (SPEC → Profiles; docs/mocks/profiles.html). The profile's row is the sidebar's
+   last one, behind a hairline. */
 
 .profile-avatar {
   flex: none;
@@ -1242,23 +1239,90 @@ button.profile-row:hover {
 .profile-menu {
   left: 0;
   bottom: calc(100% + 4px);
-  width: 236px;
+  width: 248px;
   max-height: 70vh;
   overflow-y: auto;
 }
 
 .profile-submenu {
-  left: 242px;
+  left: 254px;
   width: 230px;
   max-height: 60vh;
   overflow-y: auto;
   z-index: 11;
 }
 
+/* The profile's color glows from the top corner, as on its dialogs (.pf-dialog). */
+.profile-menu,
+.profile-submenu {
+  background:
+    radial-gradient(120% 70% at 0% 0%, color-mix(in srgb, var(--pc, var(--accent)) 11%, transparent), transparent 62%),
+    var(--sheen),
+    var(--raised);
+}
+
+:root[data-theme='dark'] .profile-menu,
+:root[data-theme='dark'] .profile-submenu {
+  background:
+    radial-gradient(110% 75% at 0% 0%, color-mix(in srgb, var(--pc, var(--accent)) 17%, transparent), transparent 60%),
+    linear-gradient(to bottom, #272622, #1e1d1a);
+  box-shadow: var(--shadow-2), inset 0 0 0 1px rgba(255, 255, 255, 0.07), inset 0 1px 0 rgba(255, 255, 255, 0.1);
+}
+
 .menu button.profile-item {
   display: flex;
   align-items: center;
-  gap: 9px;
+  gap: 10px;
+  min-height: 32px;
+  padding: 6px 8px;
+}
+
+.menu button.profile-item.current {
+  background: var(--selected);
+}
+
+.menu button.profile-item.manage {
+  color: var(--muted);
+}
+
+.menu button.profile-item.manage:hover {
+  color: var(--ink);
+}
+
+/* An account's name says its status: green when ready, amber when it needs a sign-in or key. */
+.account-name {
+  color: var(--ink);
+}
+
+.agent-row .account-name {
+  color: var(--faint);
+}
+
+.account-name[data-state='ready'],
+.agent-row .account-name[data-state='ready'] {
+  color: var(--done);
+}
+
+.account-name[data-state='out'],
+.agent-row .account-name[data-state='out'] {
+  color: var(--warn);
+}
+
+.agent-glyph {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  border-radius: 6px;
+  background: var(--selected);
+  box-shadow: inset 0 0 0 1px var(--line);
+  color: var(--ink-2);
+}
+
+.agent-glyph svg {
+  width: 13px;
+  height: 13px;
 }
 
 .menu button.profile-item.hov {
@@ -1271,15 +1335,6 @@ button.profile-row:hover {
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
-}
-
-.profile-item-right {
-  max-width: 110px;
-  overflow: hidden;
-  white-space: nowrap;
-  text-overflow: ellipsis;
-  font-size: var(--t-12);
-  color: var(--faint);
 }
 
 .profile-dot {
@@ -1309,23 +1364,6 @@ button.profile-row:hover {
   width: 15px;
   height: 15px;
   color: var(--muted);
-}
-
-.account-dot {
-  flex: none;
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  background: var(--done);
-}
-
-.account-dot[data-state='out'] {
-  background: var(--faint);
-}
-
-.account-dot[data-state='unknown'] {
-  background: transparent;
-  box-shadow: inset 0 0 0 1.5px var(--faint);
 }
 
 button.settings-button {
@@ -8427,9 +8465,15 @@ button.pf-titlebtn svg {
   margin-left: -2px;
   border-radius: var(--r-md);
   background: var(--sunken);
-  box-shadow: var(--sink), 0 0 0 1px var(--accent);
-  outline: 3px solid var(--focus);
+  box-shadow: var(--sink);
+  outline: none;
   max-width: 300px;
+}
+
+.pf-title-input:focus,
+.pf-title-input:focus-visible {
+  outline: none;
+  box-shadow: var(--sink);
 }
 
 .pf-title-input::selection,
@@ -8827,8 +8871,19 @@ button.pf-delete:disabled {
 
 .pf-titlefield:focus-within {
   background: var(--sunken);
-  box-shadow: var(--sink), 0 0 0 1px var(--accent);
-  outline: 3px solid var(--focus);
+  box-shadow: var(--sink);
+}
+
+.pf-titlefield input:focus,
+.pf-titlefield input:focus-visible {
+  outline: none;
+  box-shadow: none;
+}
+
+/* The dialog takes focus when it opens (so Esc works) without drawing a ring. */
+.pf-dialog:focus,
+.pf-dialog:focus-visible {
+  outline: none;
 }
 
 .pf-titlefield input {

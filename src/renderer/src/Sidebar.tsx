@@ -386,7 +386,7 @@ export function Sidebar(props: Props): React.JSX.Element {
 
   return (
     <nav
-      className={profile ? 'sidebar profiled' : 'sidebar'}
+      className="sidebar"
       style={{ ...(props.width === null ? {} : { flexBasis: props.width }), ...(profile ? { ['--pc' as string]: profile.color } : {}) }}
     >
       <div className="sidebar-top">

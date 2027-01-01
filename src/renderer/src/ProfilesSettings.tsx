@@ -532,10 +532,10 @@ export function AccountDialog(props: {
 
   return (
     <div className="dialog-backdrop" onKeyDown={(e) => { if (e.key === 'Escape') { e.stopPropagation(); props.onClose() } }}>
-      <div className={kinds.length > 1 && !editing ? 'pf-dialog wide' : 'pf-dialog'} style={{ ['--pc' as string]: profile.color }} role="dialog" aria-modal="true" aria-label={editing ? `Edit ${account.name}` : `New ${props.agentName} account`}>
+      <div className={kinds.length > 1 && !editing ? 'pf-dialog wide' : 'pf-dialog'} tabIndex={-1} autoFocus style={{ ['--pc' as string]: profile.color }} role="dialog" aria-modal="true" aria-label={editing ? `Edit ${account.name}` : `New ${props.agentName} account`}>
         <div className="pf-dhead">
           <label className="pf-titlefield" title="Name" onMouseDown={selectName}>
-            <input ref={nameInput} value={name} placeholder="Name" aria-label="Account name" autoFocus={!editing}
+            <input ref={nameInput} value={name} placeholder="Name" aria-label="Account name"
               onChange={(e) => setName(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') void save() }} />
             <Pencil aria-hidden />
           </label>

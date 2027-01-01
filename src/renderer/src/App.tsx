@@ -860,7 +860,12 @@ export function App(): React.JSX.Element {
       const code = projects.filter((p) => !p.chats)
       const back = code.find((p) => lastCodeProject.current !== null && sameFolder(p.path, lastCodeProject.current)) ?? code[0]
       if (back) selectProject(back.path, sessions)
-      else void openProject()
+      else {
+        // No code projects yet (a new profile starts with none): show the welcome screen with its
+        // Open a project buttons rather than popping a folder picker.
+        setProjectPath(null)
+        closeSession()
+      }
     }
   }
 

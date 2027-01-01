@@ -1,8 +1,8 @@
-// The profile row at the foot of the sidebar and its menu (SPEC → Profiles, option M2 in
-// docs/mocks/profiles.html): the profiles, one row per agent with its active account (its
-// accounts open beside the menu), and Manage….
+// The profile row at the foot of the sidebar and its menu (SPEC → Profiles; layout A in
+// docs/mocks/profile-menu.html): the profiles with their avatars, one row per agent with its
+// active account and status underneath (its accounts open beside the menu), and Manage profiles.
 import { useEffect, useRef, useState } from 'react'
-import { Check, ChevronRight, ChevronsUpDown, Settings } from 'lucide-react'
+import { Asterisk, Bot, Check, ChevronRight, ChevronsUpDown, Settings, SquareTerminal } from 'lucide-react'
 import type { Account, AccountStatus, Profile, ProfilesState } from '@shared/profiles'
 
 /** The profile's avatar: its color and initial. */
@@ -18,18 +18,29 @@ export function ProfileAvatar({ profile, size = 28 }: { profile: Pick<Profile, '
   )
 }
 
-/** How an account's status dot reads: usable, signed out (or no key), or unknown. */
-export function accountState(status: AccountStatus | undefined): 'ok' | 'out' | 'unknown' {
-  if (!status) return 'ok'
-  if (status.signedIn === false || status.hasKey === false) return 'out'
-  if (status.signedIn === null) return 'unknown'
-  return 'ok'
+/** How an account's name is colored: green once signed in or its key is stored, amber when signed
+ *  out or missing its key, plain when there's nothing Gloss can check (environment accounts, a
+ *  login it can't read). */
+export function accountState(status: AccountStatus | undefined): 'ready' | 'out' | 'unknown' {
+  if (status?.signedIn === false || status?.hasKey === false) return 'out'
+  if (status?.signedIn === true || status?.hasKey === true) return 'ready'
+  return 'unknown'
 }
 
-export function AccountDot({ status }: { status: AccountStatus | undefined }): React.JSX.Element {
+/** An account's name, colored by its status, with the status as its tooltip. */
+function AccountName({ name, status, wrap }: { name: string; status: AccountStatus | undefined; wrap?: boolean }): React.JSX.Element {
   const state = accountState(status)
-  const title = state === 'out' ? (status?.hasKey === false ? 'No key stored' : 'Signed out') : state === 'unknown' ? "Gloss can't tell whether it's signed in" : 'Ready'
-  return <span className="account-dot" data-state={state} title={title} />
+  const title =
+    state === 'out' ? (status?.hasKey === false ? 'No key stored' : 'Not signed in')
+    : state === 'ready' ? (status?.who ?? (status?.hasKey ? 'Key stored' : 'Signed in'))
+    : status?.signedIn === null ? "Gloss can't tell whether it's signed in" : undefined
+  return <span className="account-name" data-state={state} title={title}>{wrap ? `(${name})` : name}</span>
+}
+
+/** A neutral tile for an agent, so the profile colors stay the only color in the menu. */
+function AgentGlyph({ id }: { id: string }): React.JSX.Element {
+  const Icon = id === 'claude' ? Asterisk : id === 'codex' ? SquareTerminal : Bot
+  return <span className="agent-glyph" aria-hidden><Icon /></span>
 }
 
 export function ProfileRow(props: {
@@ -79,7 +90,7 @@ export function ProfileRow(props: {
   const active = (id: string): Account | undefined => current.agents[id]?.accounts.find((a) => a.id === current.agents[id].active)
 
   return (
-    <div className="profile-row-wrap" ref={root}>
+    <div className="profile-row-wrap" ref={root} style={{ ['--pc' as string]: current.color }}>
       <button
         className="profile-row"
         aria-haspopup="menu"
@@ -96,44 +107,76 @@ export function ProfileRow(props: {
       </button>
       {open && (
         <div className="menu profile-menu" role="menu">
+          <div className="menu-label" aria-hidden>Profiles</div>
           {state.profiles.map((p) => (
             <button
               key={p.id}
               role="menuitemradio"
               aria-checked={p.id === current.id}
-              className="profile-item"
-              style={{ ['--pc' as string]: p.color }}
+              className={p.id === current.id ? 'profile-item current' : 'profile-item'}
               onMouseEnter={() => setAgent(null)}
               onClick={() => {
-                setOpen(false)
+                // The menu stays open, so you can switch again or change an account in the new profile.
                 if (p.id !== current.id) props.onSwitch(p.id)
               }}
             >
-              <span className="profile-dot" aria-hidden />
+              <ProfileAvatar profile={p} size={20} />
               <span className="profile-item-name">{p.name}</span>
               {p.id === current.id && <Check className="profile-check" aria-hidden />}
             </button>
           ))}
-          {agents.length > 0 && <hr />}
-          {agents.map((id) => (
-            <button
-              key={id}
-              role="menuitem"
-              aria-haspopup="menu"
-              aria-expanded={agent === id}
-              className={agent === id ? 'profile-item agent-row hov' : 'profile-item agent-row'}
-              onMouseEnter={(e) => showAccounts(id, e.currentTarget)}
-              onClick={(e) => { if (agent === id) setAgent(null); else showAccounts(id, e.currentTarget) }}
-            >
-              <span className="profile-item-name">{props.agentName(id)}</span>
-              <span className="profile-item-right">{active(id)?.name ?? ''}</span>
-              <ChevronRight className="profile-chevron" aria-hidden />
-            </button>
-          ))}
+          {agents.length > 0 && (
+            <>
+              <hr />
+              <div className="menu-label" aria-hidden>Agents in {current.name}</div>
+            </>
+          )}
+          {agents.map((id) => {
+            const account = active(id)
+            const status = account ? state.status[`${current.id}/${account.id}`] : undefined
+            const label = (
+              <>
+                <AgentGlyph id={id} />
+                <span className="profile-item-name">
+                  {props.agentName(id)} {account && <AccountName name={account.name} status={status} wrap />}
+                </span>
+              </>
+            )
+            // With one account there's nothing to switch to: the row opens Manage profiles instead.
+            if ((current.agents[id]?.accounts.length ?? 0) < 2)
+              return (
+                <button
+                  key={id}
+                  role="menuitem"
+                  className="profile-item agent-row"
+                  onMouseEnter={() => setAgent(null)}
+                  onClick={() => {
+                    setOpen(false)
+                    props.onManage()
+                  }}
+                >
+                  {label}
+                </button>
+              )
+            return (
+              <button
+                key={id}
+                role="menuitem"
+                aria-haspopup="menu"
+                aria-expanded={agent === id}
+                className={agent === id ? 'profile-item agent-row hov' : 'profile-item agent-row'}
+                onMouseEnter={(e) => showAccounts(id, e.currentTarget)}
+                onClick={(e) => { if (agent === id) setAgent(null); else showAccounts(id, e.currentTarget) }}
+              >
+                {label}
+                <ChevronRight className="profile-chevron" aria-hidden />
+              </button>
+            )
+          })}
           <hr />
           <button
             role="menuitem"
-            className="profile-item"
+            className="profile-item manage"
             onMouseEnter={() => setAgent(null)}
             onClick={() => {
               setOpen(false)
@@ -141,7 +184,7 @@ export function ProfileRow(props: {
             }}
           >
             <Settings className="profile-item-icon" aria-hidden />
-            <span className="profile-item-name">Manage…</span>
+            <span className="profile-item-name">Manage profiles</span>
           </button>
         </div>
       )}
@@ -156,13 +199,13 @@ export function ProfileRow(props: {
                 aria-checked={on}
                 className="profile-item"
                 onClick={() => {
-                  setOpen(false)
-                  setAgent(null)
+                  // The menus stay open; the check moves to the account picked.
                   if (!on) props.onSetActive(current.id, agent, a.id)
                 }}
               >
-                <AccountDot status={state.status[`${current.id}/${a.id}`]} />
-                <span className="profile-item-name">{a.name}</span>
+                <span className="profile-item-name">
+                  <AccountName name={a.name} status={state.status[`${current.id}/${a.id}`]} />
+                </span>
                 {on && <Check className="profile-check" aria-hidden />}
               </button>
             )
