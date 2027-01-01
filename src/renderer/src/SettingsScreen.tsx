@@ -105,7 +105,6 @@ export function SettingsScreen({ state, updates, projectPath, projects, onUpdate
   // The window's profile owns its MCP servers and Chats vault (SPEC → Profiles); Default's are the top-level ones.
   const profile = state.global.profiles?.find((p) => p.id === profiles?.current)
   const ownVault = !!profile && (profile.id !== DEFAULT_PROFILE_ID || profile.secondBrain !== undefined)
-  const ownServers = !!profile && (profile.id !== DEFAULT_PROFILE_ID || profile.mcpServers !== undefined)
   const patchProfile = (values: Partial<Profile>): SettingsPatch =>
     ({ global: { profiles: (state.global.profiles ?? []).map((p) => (p.id === profile?.id ? { ...p, ...values } : p)) } })
   const globalFields = (keys?: readonly string[]): React.JSX.Element[] =>
@@ -117,6 +116,19 @@ export function SettingsScreen({ state, updates, projectPath, projects, onUpdate
         onChange={(value) => void update(f.key === 'secondBrain' && ownVault ? patchProfile({ secondBrain: String(value) }) : { global: { [f.key]: value } })}
       />
     ))
+  // A profile's MCP servers (SPEC → Profiles): Default's are the top-level list unless it has its own.
+  const mcpSection = (p: Profile | undefined): React.JSX.Element => {
+    const own = !!p && (p.id !== DEFAULT_PROFILE_ID || p.mcpServers !== undefined)
+    return (
+      <McpSettings key={p?.id ?? 'global'} servers={profileMcpServers(p, state.global.mcpServers)}
+        hasLegacy={Object.values(state.projects).some((x) => (x.mcpServers?.length ?? 0) > 0)}
+        onSave={async (mcpServers) => {
+          await onUpdate(own && p
+            ? { global: { profiles: (state.global.profiles ?? []).map((x) => (x.id === p.id ? { ...x, mcpServers } : x)) } }
+            : { global: { mcpServers } })
+        }} />
+    )
+  }
   const nav = (id: SettingsSection, icon: React.JSX.Element, label: string, path?: string): React.JSX.Element => (
     <button key={path ?? id} title={path} className={section === id && (!path || path === settingsProjectPath) ? 'settings-nav-item on' : 'settings-nav-item'}
       aria-current={section === id && (!path || path === settingsProjectPath) ? 'page' : undefined}
@@ -133,7 +145,7 @@ export function SettingsScreen({ state, updates, projectPath, projects, onUpdate
         {nav('general', <SlidersVertical />, 'General')}
         {profiles && nav('profiles', <Users />, 'Profiles')}
         {nav('shortcuts', <Keyboard />, 'Keyboard shortcuts')}
-        {nav('mcp', <Server />, 'MCP servers')}
+        {!profiles && nav('mcp', <Server />, 'MCP servers')}
         {nav('agents', <Terminal />, 'Agents')}
         {nav('phone', <Smartphone />, 'Phone')}
         {projectFields.length > 0 && (
@@ -184,19 +196,19 @@ export function SettingsScreen({ state, updates, projectPath, projects, onUpdate
             })()}
           </section>
         )}
-        {section === 'profiles' && profiles && (
+        {(section === 'profiles' || section === 'mcp') && profiles && (
           <section aria-label="Profiles">
             <ProfilesSettings state={profiles} agents={agents ?? []} addAgent={addAgent}
               customAgents={(state.global.customAgents ?? []).map((a) => ({ id: a.id, name: a.name }))}
-              onChange={(next) => onProfiles?.(next)} />
+              onChange={(next) => onProfiles?.(next)}
+              mcp={(shown) => mcpSection(state.global.profiles?.find((p) => p.id === shown.id) ?? shown)} />
           </section>
         )}
-        {section === 'mcp' && (
+        {/* Before the profiles load, the servers have a page of their own. */}
+        {section === 'mcp' && !profiles && (
           <section aria-labelledby="settings-mcp">
-            <h2 id="settings-mcp">MCP servers{profile && (state.global.profiles?.length ?? 0) > 1 ? ` in ${profile.name}` : ''}</h2>
-            <McpSettings servers={profileMcpServers(profile, state.global.mcpServers)}
-              hasLegacy={Object.values(state.projects).some((p) => (p.mcpServers?.length ?? 0) > 0)}
-              onSave={async (mcpServers) => { await onUpdate(ownServers ? patchProfile({ mcpServers }) : { global: { mcpServers } }) }} />
+            <h2 id="settings-mcp">MCP servers</h2>
+            {mcpSection(profile)}
           </section>
         )}
         {section === 'agents' && (

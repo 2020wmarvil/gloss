@@ -395,7 +395,6 @@ export function Sidebar(props: Props): React.JSX.Element {
           <div className="switcher chats-heading" title={chats.vault ?? NO_SECOND_BRAIN}>
             <span className="switch-names">
               <b>Chats</b>
-              <span className="switch-where">{project?.where}</span>
             </span>
           </div>
         ) : (
@@ -475,7 +474,7 @@ export function Sidebar(props: Props): React.JSX.Element {
             className="secondary new-session"
             onClick={() => props.onNew()}
             disabled={props.creating || noVault || props.agents.find((a) => a.id === props.defaultAgent)?.available === false}
-            title={noVault ? NO_SECOND_BRAIN : chats ? `New chat with ${defaultName} in your second brain (Ctrl+N)` : `New session with ${defaultName} in ${placeName(props.place)} (Ctrl+N)`}
+            title={noVault ? NO_SECOND_BRAIN : chats ? `New chat with ${defaultName} (Ctrl+N)` : `New session with ${defaultName} in ${placeName(props.place)} (Ctrl+N)`}
           >
             {!props.creating && <Plus />}
             <span className="new-session-label">{props.creating ? 'Starting agent…' : chats ? 'New chat' : 'New session'}</span>

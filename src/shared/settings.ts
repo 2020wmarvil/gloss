@@ -93,7 +93,7 @@ export type GlobalSettings = {
   autoContinueAtUsageLimit?: boolean
   /** Where new projects and GitHub clones go; empty or omitted for the Desktop folder. */
   projectsFolder?: string
-  /** The Obsidian vault Chats work in (SPEC → Chats); empty or omitted for Documents\Second Brain. */
+  /** The Obsidian vault Chats work in (SPEC → Chats); empty or omitted for Documents\Chats (an existing Documents\Second Brain is kept). */
   secondBrain?: string
 }
 
@@ -333,9 +333,9 @@ export const SETTING_FIELDS: readonly SettingField[] = [
     placeholder: 'Desktop folder', folder: true
   },
   {
-    key: 'secondBrain', scope: 'global', type: 'string', label: 'Second brain',
-    description: 'The Obsidian vault folder Chats work in.',
-    placeholder: 'Documents\\Second Brain', folder: true
+    key: 'secondBrain', scope: 'global', type: 'string', label: 'Chats folder',
+    description: 'The folder (an Obsidian vault) Chats work in.',
+    placeholder: 'Documents\\Chats', folder: true
   },
   {
     key: 'phoneAccess', scope: 'global', type: 'boolean', label: 'Allow phones to connect',

@@ -1,4 +1,5 @@
-﻿import { useState } from 'react'
+﻿import { useEffect, useRef, useState } from 'react'
+import { ChevronRight } from 'lucide-react'
 import { mcpError, mcpName, type McpImportPreview, type McpImportSource, type McpServer } from '@shared/mcp'
 import { errorText } from './errors'
 import { Select } from './Select'
@@ -17,7 +18,18 @@ function describe(server: McpServer): string {
   try { const url = new URL(server.url); return `${url.origin}${url.pathname}` } catch { return server.type }
 }
 
+/** A profile's MCP servers, as a section of its page in Settings > Profiles (SPEC → Profiles). */
 export function McpSettings({ servers, onSave, hasLegacy }: Props): React.JSX.Element {
+  const [menu, setMenu] = useState(false)
+  const menuAnchor = useRef<HTMLSpanElement>(null)
+  useEffect(() => {
+    if (!menu) return
+    const close = (e: Event): void => { if (!(e.target instanceof Node && menuAnchor.current?.contains(e.target))) setMenu(false) }
+    const onKey = (e: KeyboardEvent): void => { if (e.key === 'Escape') setMenu(false) }
+    window.addEventListener('mousedown', close)
+    window.addEventListener('keydown', onKey)
+    return () => { window.removeEventListener('mousedown', close); window.removeEventListener('keydown', onKey) }
+  }, [menu])
   const [editor, setEditor] = useState<{ index: number; draft: Draft } | null>(null)
   const [preview, setPreview] = useState<McpImportPreview | null>(null)
   const [selected, setSelected] = useState<Set<string>>(new Set())
@@ -74,21 +86,29 @@ export function McpSettings({ servers, onSave, hasLegacy }: Props): React.JSX.El
   }
   const imports = (preview?.entries ?? []).flatMap((e) => selected.has(e.id) && e.server ? [{ ...e.server, name: names[e.id] ?? e.name }] : [])
   const importProblem = mcpError([...servers, ...imports])
-  return <div className="mcp-settings">
-    <p className="lede">Shared across agents and projects. Applied next turn or resume. SSE requires Claude.</p>
-    <div className="mcp-actions">
-      <button className="secondary" disabled={busy} onClick={() => edit(-1)}>Add server</button>
-      <button className="secondary" disabled={busy} onClick={() => void discover('claude')}>Import from Claude</button>
-      <button className="secondary" disabled={busy} onClick={() => void discover('codex')}>Import from Codex</button>
-      <button className="secondary" disabled={busy} onClick={() => void discover('antigravity')}>Import from Antigravity</button>
-      {hasLegacy && <button className="secondary" disabled={busy} onClick={() => void discover('gloss')}>Import old project servers</button>}
+  const pick = (run: () => void) => (): void => { setMenu(false); run() }
+  return <section className="pf-sec mcp-settings" aria-label="MCP servers">
+    <div className="pf-sechead">
+      <h3>MCP servers</h3>
+      <span className="pf-pop-anchor" ref={menuAnchor}>
+        {hasLegacy
+          ? <button className="pf-textbtn" aria-haspopup="menu" aria-expanded={menu} disabled={busy} onClick={() => setMenu((o) => !o)}>Add server</button>
+          : <button className="pf-textbtn" disabled={busy} onClick={() => edit(-1)}>Add server</button>}
+        {menu && <div className="menu pf-pop mcp-add-menu" role="menu">
+          <button role="menuitem" onClick={pick(() => edit(-1))}>New server…</button>
+          <button role="menuitem" onClick={pick(() => void discover('gloss'))}>Import old project servers</button>
+        </div>}
+      </span>
     </div>
-    {servers.length === 0 && <p className="muted">No shared MCP servers yet.</p>}
-    {servers.length > 0 && <ul className="mcp-server-list settings-card">{servers.map((server, index) => <li key={server.name}>
-      <div><strong>{server.name}</strong><span className="muted">{'type' in server ? server.type.toUpperCase() : 'stdio'}</span><p className="mono">{describe(server)}</p></div>
-      <button className="ghost sm" disabled={busy} onClick={() => edit(index)} aria-label={`Edit ${server.name}`}>Edit</button>
-      <button className="ghost sm" disabled={busy} onClick={() => void save(servers.filter((_, i) => i !== index), 'Removed from Gloss. Native settings kept.')} aria-label={`Remove ${server.name}`}>Remove</button>
-    </li>)}</ul>}
+    {servers.length > 0 && <div className="pf-group">{servers.map((server, index) => (
+      <button key={server.name} className="pf-row" disabled={busy} onClick={() => edit(index)} aria-label={`Edit ${server.name}`}>
+        <span className="pf-row-text">
+          {server.name}
+          <span className="pf-sub mono">{'type' in server ? `${server.type.toUpperCase()} · ` : ''}{describe(server)}</span>
+        </span>
+        <ChevronRight className="pf-chev" />
+      </button>
+    ))}</div>}
     {editor && <form className="mcp-editor" onSubmit={(e) => { e.preventDefault(); saveEditor() }}>
       <h4>{editor.index < 0 ? 'Add server' : 'Edit server'}</h4>
       <label>Name<input required value={editor.draft.name} disabled={busy} onChange={(e) => field('name', e.target.value)} autoFocus /></label>
@@ -101,11 +121,16 @@ export function McpSettings({ servers, onSave, hasLegacy }: Props): React.JSX.El
         <label>URL<input required type="url" value={editor.draft.url} disabled={busy} onChange={(e) => field('url', e.target.value)} placeholder="http://127.0.0.1:8080/mcp" /></label>
         <label>Headers (JSON object)<textarea rows={3} value={editor.draft.headers} disabled={busy} onChange={(e) => field('headers', e.target.value)} /></label>
       </>}
-      <div className="mcp-actions"><button className="primary" type="submit" disabled={busy}>Save server</button><button className="ghost" type="button" disabled={busy} onClick={() => { setEditor(null); reset() }}>Cancel</button></div>
+      <div className="mcp-actions">
+        <button className="primary" type="submit" disabled={busy}>Save server</button>
+        <button className="ghost" type="button" disabled={busy} onClick={() => { setEditor(null); reset() }}>Cancel</button>
+        {editor.index >= 0 && <button className="ghost danger mcp-remove" type="button" disabled={busy} aria-label={`Remove ${servers[editor.index]?.name ?? 'server'}`}
+          onClick={() => void save(servers.filter((_, i) => i !== editor.index), 'Removed from Gloss. Native settings kept.')}>Remove server</button>}
+      </div>
     </form>}
     {preview && <div className="mcp-import-preview">
       <h4>Review import</h4>
-      <p className="setting-desc">Copies selected servers and current credential values. Source files stay unchanged; OAuth sign-ins aren&apos;t copied.</p>
+      <p className="setting-desc">Copies the selected servers from older Gloss project settings into this profile.</p>
       {preview.entries.length === 0 && <p>No MCP servers found.</p>}
       {preview.problems.map((problem, i) => <p className="settings-problem" key={i}>{problem}</p>)}
       {preview.entries.map((entry) => <div key={entry.id} className="mcp-import-entry">
@@ -122,5 +147,5 @@ export function McpSettings({ servers, onSave, hasLegacy }: Props): React.JSX.El
     {busy && <p role="status">Working...</p>}
     {status && <p role="status">{status}</p>}
     {error && <p role="alert" className="settings-problem">{error}</p>}
-  </div>
+  </section>
 }

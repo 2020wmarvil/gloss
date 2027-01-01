@@ -2848,7 +2848,7 @@ describe('SessionManager', () => {
         { path: '/work/app', name: 'app', where: '/work' }
       ])
       vault = null
-      expect(manager.listProjects()[0]).toEqual({ path: ROOT, name: 'Chats', where: 'Second brain missing', chats: { vault: null } })
+      expect(manager.listProjects()[0]).toEqual({ path: ROOT, name: 'Chats', where: 'Chats folder missing', chats: { vault: null } })
     })
 
     it('starts a chat in the vault, listed under Chats, with the chat instructions', async () => {

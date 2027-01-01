@@ -1944,7 +1944,7 @@ export class SessionManager {
     const chats = this.deps.chats
     if (chats) {
       const vault = chats.vault()
-      projects.unshift({ path: chats.root, name: CHATS_NAME, where: vault ? folderName(vault) : 'Second brain missing', chats: { vault } })
+      projects.unshift({ path: chats.root, name: CHATS_NAME, where: vault ? folderName(vault) : 'Chats folder missing', chats: { vault } })
     }
     return projects
   }

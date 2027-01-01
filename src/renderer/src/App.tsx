@@ -988,7 +988,7 @@ export function App(): React.JSX.Element {
         ) : showPlugins ? (
           <PluginsScreen
             onManageConnections={() => leavePlugins(() => {
-              setSettingsSection('mcp')
+              setSettingsSection('profiles')
               setShowSettings(true)
             })}
             onClose={() => setShowPlugins(false)}

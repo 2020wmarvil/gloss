@@ -11,24 +11,31 @@ import type { SettingsState } from '@shared/ipc'
 let root: Root | undefined
 afterEach(() => act(() => root?.unmount()))
 const server: McpServer = { name: 'tools', command: '/tools/server', args: ['', 'line\nbreak'], env: [{ name: 'MODE', value: 'local' }] }
-async function mount(servers: McpServer[] = [], save = vi.fn<(servers: McpServer[]) => Promise<void>>(async () => {}), preview: McpImportPreview = { entries: [], problems: [] }) {
+async function mount(servers: McpServer[] = [], save = vi.fn<(servers: McpServer[]) => Promise<void>>(async () => {}), preview: McpImportPreview = { entries: [], problems: [] }, hasLegacy = false) {
   const discover = vi.fn(async () => preview)
   window.gloss = { settings: { previewMcpImport: discover } } as unknown as typeof window.gloss
   const el = document.createElement('div')
   document.body.replaceChildren(el)
   root = createRoot(el)
-  await act(async () => root!.render(<McpSettings servers={servers} onSave={save} />))
+  await act(async () => root!.render(<McpSettings servers={servers} onSave={save} hasLegacy={hasLegacy} />))
   return { el, save, discover }
 }
 const button = (el: Element, text: string): HTMLButtonElement => [...el.querySelectorAll<HTMLButtonElement>('button')].find((b) => b.textContent === text)!
 const click = async (el: HTMLElement): Promise<void> => act(async () => el.click())
+/** Picks an item of the Add server menu (shown when there are old project servers to import). */
+const add = async (el: Element, item: string): Promise<void> => {
+  await click(button(el, 'Add server'))
+  await click(button(el, item))
+}
+/** Opens a new server's editor. */
+const addNew = async (el: Element): Promise<void> => click(button(el, 'Add server'))
 const edit = async (input: HTMLInputElement | HTMLTextAreaElement, text: string): Promise<void> => act(async () => {
   const proto = input.tagName === 'INPUT' ? HTMLInputElement.prototype : HTMLTextAreaElement.prototype
   Object.getOwnPropertyDescriptor(proto, 'value')!.set!.call(input, text)
   input.dispatchEvent(new Event('input', { bubbles: true }))
 })
 
-it('has an MCP servers section that needs no open project', async () => {
+it('edits MCP servers without an open project, and offers no import from the agents', async () => {
   const { el } = await mount()
   const state: SettingsState = { path: '/settings.json', error: null, projects: {}, global: { defaultAgent: 'claude', theme: 'system', sessionOrder: 'created', turnEndSound: true, permissionMode: 'bypass' as const, externalEditor: '', mcpServers: [] } }
   const update = vi.fn(async () => {})
@@ -40,18 +47,19 @@ it('has an MCP servers section that needs no open project', async () => {
   await click(button(el, 'MCP servers'))
   const global = section('MCP servers')
   expect(global.querySelector('.mcp-settings')).not.toBeNull()
-  await click(button(global, 'Add server'))
+  await addNew(global)
   const inputs = global.querySelectorAll<HTMLInputElement>('form input')
   await edit(inputs[0], 'new')
   await edit(inputs[1], '/new/server')
   await act(async () => global.querySelector('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })))
   expect(update).toHaveBeenCalledWith({ global: { mcpServers: [{ name: 'new', command: '/new/server', args: [], env: [] }] } })
+  expect(el.textContent).not.toContain('Import from')
 })
 
 it('preserves a server editor after save failures and preserves exact arguments', async () => {
   const save = vi.fn().mockRejectedValueOnce(new Error('File is locked')).mockResolvedValue(undefined)
   const { el } = await mount([server], save)
-  await click(button(el, 'Edit'))
+  await click(el.querySelector<HTMLButtonElement>('button[aria-label="Edit tools"]')!)
   const submit = async (): Promise<void> => act(async () => { el.querySelector('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })) })
   await submit()
   expect(el.querySelector('[role="alert"]')!.textContent).toContain('File is locked')
@@ -64,7 +72,7 @@ it('preserves a server editor after save failures and preserves exact arguments'
 
 it('prevents normalized name collisions when adding and supports removing servers', async () => {
   const { el, save } = await mount([{ ...server, name: 'team_tools' }])
-  await click(button(el, 'Add server'))
+  await addNew(el)
   const inputs = el.querySelectorAll<HTMLInputElement>('form input')
   await edit(inputs[0], 'team tools')
   await edit(inputs[1], '/new/server')
@@ -72,19 +80,20 @@ it('prevents normalized name collisions when adding and supports removing server
   expect(save).not.toHaveBeenCalled()
   expect(el.querySelector('[role="alert"]')!.textContent).toContain('duplicate name')
   await click(button(el, 'Cancel'))
-  await click(button(el, 'Remove'))
+  await click(el.querySelector<HTMLButtonElement>('button[aria-label="Edit team_tools"]')!)
+  await click(button(el, 'Remove server'))
   expect(save).toHaveBeenCalledWith([])
 })
 
-it('previews imports without saving, skips duplicates and unsupported entries, and permits renaming', async () => {
+it('previews old project servers without saving, skips duplicates and unsupported entries, and permits renaming', async () => {
   const preview: McpImportPreview = { entries: [
     { id: '0', name: 'team tools', source: '/claude.json', server: { ...server, name: 'team tools' } },
     { id: '1', name: 'UnityMCP', source: '/BoxPuzzler2024', server: { name: 'UnityMCP', type: 'http', url: 'http://localhost:8080/mcp', headers: [{ name: 'Authorization', value: 'secret-token' }] } },
     { id: '2', name: 'restricted', source: '/codex/config.toml', problem: 'Cannot preserve these settings: enabled_tools' }
   ], problems: [] }
-  const { el, save, discover } = await mount([{ ...server, name: 'team_tools' }], undefined, preview)
-  await click(button(el, 'Import from Claude'))
-  expect(discover).toHaveBeenCalledWith('claude')
+  const { el, save, discover } = await mount([{ ...server, name: 'team_tools' }], undefined, preview, true)
+  await add(el, 'Import old project servers')
+  expect(discover).toHaveBeenCalledWith('gloss')
   expect(save).not.toHaveBeenCalled()
   expect(el.textContent).toContain('/BoxPuzzler2024')
   expect(el.textContent).not.toContain('secret-token')
@@ -101,13 +110,13 @@ it('previews imports without saving, skips duplicates and unsupported entries, a
 })
 
 it('cancels import without saving and reports discovery failures', async () => {
-  const { el, save, discover } = await mount()
-  await click(button(el, 'Import from Codex'))
+  const { el, save, discover } = await mount([], undefined, undefined, true)
+  await add(el, 'Import old project servers')
   expect(el.textContent).toContain('No MCP servers found')
   await click(button(el, 'Cancel import'))
   expect(save).not.toHaveBeenCalled()
   discover.mockRejectedValueOnce(new Error('Cannot read configuration'))
-  await click(button(el, 'Import from Codex'))
+  await add(el, 'Import old project servers')
   expect(el.querySelector('[role="alert"]')!.textContent).toContain('Cannot read configuration')
 })
 

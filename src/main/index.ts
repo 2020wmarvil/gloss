@@ -42,7 +42,7 @@ import { autoUpdater } from 'electron-updater'
 import { Updates } from './updates'
 import { DEFAULT_CAPTURE_SHORTCUT, DEFAULT_EXTERNAL_EDITOR, AUDIO_EXTENSIONS, projectSettings, SETTING_FIELDS, type GlobalSettings } from '../shared/settings'
 import { obsidianUri } from '../shared/obsidian'
-import { chatsFolder, DEFAULT_SECOND_BRAIN } from '../shared/chats'
+import { chatsFolder, ownVaultName } from '../shared/chats'
 import { previewMcpImport } from './mcp-import'
 import { OpenCodeSupport } from './opencode'
 import { CustomAgentSupport } from './customAgents'
@@ -98,6 +98,12 @@ function profileList(): Profile[] {
 /** The caller's profile id: the calling phone's own during a phone's call, else the desktop's. */
 function currentProfileId(): string {
   return currentProfile.get(profileList(), callingPhone())?.id ?? DEFAULT_PROFILE_ID
+}
+
+/** A profile's own Chats vault in Documents (SPEC → Chats): `Chats`, or an earlier `Second Brain` folder. */
+function ownVaultFolder(profileId: string | undefined): string {
+  const docs = app.getPath('documents')
+  return join(docs, ownVaultName(profileId, (name) => isFolder(join(docs, name)), DEFAULT_PROFILE_ID))
 }
 
 /**
@@ -1425,8 +1431,8 @@ function registerIpc(manager: SessionManager, settingsFile: SettingsFile): void 
 
   ipcMain.handle(IPC.settingsGet, () => settingsFile.state())
   ipcMain.handle(IPC.settingsPreviewMcpImport, (_e, source: unknown) => {
-    if (source !== 'claude' && source !== 'codex' && source !== 'antigravity' && source !== 'gloss') throw new Error('Unknown MCP import source')
-    return previewMcpImport(source, { projects: manager.listProjects().map((p) => p.path), legacy: settingsFile.state().projects })
+    if (source !== 'gloss') throw new Error('Unknown MCP import source')
+    return previewMcpImport(source, { legacy: settingsFile.state().projects })
   })
   ipcMain.handle(IPC.settingsUpdate, (_e, patch: unknown) => settingsFile.update(patchArg(patch)))
   ipcMain.handle(IPC.settingsOpenFile, async () => {
@@ -1444,7 +1450,7 @@ function registerIpc(manager: SessionManager, settingsFile: SettingsFile): void 
       : typeof global[field.key] === 'string' ? (global[field.key] as string).trim() : ''
     const start = current && isFolder(current) ? current
       : field.key === 'projectsFolder' ? projectsFolder(undefined)
-      : field.key === 'secondBrain' && isFolder(join(app.getPath('documents'), DEFAULT_SECOND_BRAIN)) ? join(app.getPath('documents'), DEFAULT_SECOND_BRAIN)
+      : field.key === 'secondBrain' && isFolder(ownVaultFolder(profile?.id)) ? ownVaultFolder(profile?.id)
       : app.getPath('documents')
     const dir = await pickFolder(field.label, start)
     if (dir && ownVault && profile) return settingsFile.update({ global: { profiles: profileList().map((p) => (p.id === profile.id ? { ...p, secondBrain: dir } : p)) } })
@@ -1761,7 +1767,7 @@ app.whenReady().then(async () => {
       vault: () => {
         const profile = settingsFile.state().global.profiles?.find((p) => p.id === currentProfileId())
         const vault = profileSecondBrain(profile, settingsFile.state().global.secondBrain).trim()
-        if (!vault) return join(app.getPath('documents'), !profile || profile.id === DEFAULT_PROFILE_ID ? DEFAULT_SECOND_BRAIN : `${DEFAULT_SECOND_BRAIN} (${profile.id})`)
+        if (!vault) return ownVaultFolder(profile?.id)
         return isAbsolute(vault) && isFolder(vault) ? vault : null
       },
       prepare: (vault) => mkdirSync(vault, { recursive: true })
