@@ -26,7 +26,8 @@ import { importChime, listChimes, readChime } from './chimes'
 import { editorArgs, launchEditor } from './openFile'
 import { fileLink, isHtmlFile, isMediaFile } from '../shared/fileLink'
 import { readMarkdownImage } from './markdownImage'
-import { PhoneApi, type PhoneHandler } from './phoneApi'
+import { callingPhone, PhoneApi, type PhoneHandler } from './phoneApi'
+import { parseDraft, ProfilesService } from './profilesService'
 import { PhoneService } from './phone'
 import { registerComposerIpc } from './composerIpc'
 import { takeForeground } from './foreground'
@@ -75,6 +76,7 @@ let profileSupport: AgentProfileSupport
 let credentials: Credentials
 let accounts: Accounts
 let currentProfile: CurrentProfile
+let profilesService: ProfilesService
 /** Agent processes (`runId`) whose account changed while they were busy: restarted when their turns end. */
 const pendingRuns = new Set<string>()
 
@@ -90,9 +92,9 @@ function profileList(): Profile[] {
   return settings?.state().global.profiles ?? initialProfiles({ upgraded: false, usedAgents: [], defaultAgent: 'claude', agentName: (id) => id })
 }
 
-/** The main window's profile id. */
+/** The caller's profile id: the calling phone's own during a phone's call, else the desktop's. */
 function currentProfileId(): string {
-  return currentProfile.get(profileList())?.id ?? DEFAULT_PROFILE_ID
+  return currentProfile.get(profileList(), callingPhone())?.id ?? DEFAULT_PROFILE_ID
 }
 
 /**
@@ -1331,6 +1333,57 @@ function registerIpc(manager: SessionManager, settingsFile: SettingsFile): void 
     manager.dismissSignIn(str(agentId, 'agentId'))
   )
 
+  // Profiles (SPEC → Profiles). A phone switches its own profile and an agent's account; the rest,
+  // secrets above all, is desktop only.
+  const profiles = profilesService
+  share(IPC.profilesState, () => profiles.state(callingPhone()))
+  share(IPC.profilesSwitch, (id: unknown) => profiles.switchTo(str(id, 'id'), callingPhone()))
+  share(IPC.profilesSetActive, (profileId: unknown, agent: unknown, accountId: unknown) =>
+    profiles.setActive(str(profileId, 'profileId'), str(agent, 'agent'), str(accountId, 'accountId')))
+  const desktop = (channel: string, fn: (...args: unknown[]) => unknown) =>
+    ipcMain.handle(channel, (e, ...args: unknown[]) => {
+      if (!isGlossSender(e.sender)) throw new Error('Only a Gloss window can change profiles.')
+      return fn(...args)
+    })
+  desktop(IPC.profilesCreate, (name, color) => profiles.create(str(name, 'name'), str(color, 'color')))
+  desktop(IPC.profilesRename, (id, name) => profiles.rename(str(id, 'id'), str(name, 'name')))
+  desktop(IPC.profilesRecolor, (id, color) => profiles.recolor(str(id, 'id'), str(color, 'color')))
+  desktop(IPC.profilesDelete, (id) => profiles.delete(str(id, 'id')))
+  desktop(IPC.profilesNewAccountId, (profileId, name) => profiles.newAccountId(str(profileId, 'profileId'), str(name, 'name')))
+  desktop(IPC.profilesSecrets, (profileId, accountId) => profiles.secrets(str(profileId, 'profileId'), str(accountId, 'accountId')))
+  desktop(IPC.profilesSaveAccount, (profileId, agent, draft) => profiles.saveAccount(str(profileId, 'profileId'), str(agent, 'agent'), parseDraft(draft)))
+  desktop(IPC.profilesRemoveAccount, (profileId, agent, accountId) =>
+    profiles.removeAccount(str(profileId, 'profileId'), str(agent, 'agent'), str(accountId, 'accountId')))
+  desktop(IPC.profilesSignOut, (profileId, agent, accountId) =>
+    profiles.signOut(str(profileId, 'profileId'), str(agent, 'agent'), str(accountId, 'accountId')))
+  desktop(IPC.profilesAccountStatus, (profileId, agent, accountId) =>
+    profiles.accountStatus(str(profileId, 'profileId'), str(agent, 'agent'), str(accountId, 'accountId')))
+  desktop(IPC.profilesSignIn, async (profileIdArg, agentArg, accountIdArg) => {
+    const profileId = str(profileIdArg, 'profileId')
+    const agent = str(agentArg, 'agent')
+    const accountId = str(accountIdArg, 'accountId')
+    if (agent !== 'claude' && agent !== 'codex') throw new Error('Only Claude and Codex accounts sign in from Gloss.')
+    const base = getAgentConfig(agent)
+    const env = { ...agentEnv(base), ...profiles.loginEnv(profileId, agent, accountId) }
+    // A key or provider in Gloss's environment would sign the account in as something else.
+    for (const name of ['ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN', 'CLAUDE_CODE_OAUTH_TOKEN', 'CLAUDE_CODE_USE_BEDROCK', 'CLAUDE_CODE_USE_VERTEX', 'CLAUDE_CODE_USE_FOUNDRY', 'OPENAI_API_KEY', 'CODEX_API_KEY']) delete env[name]
+    let code: number | null
+    if (agent === 'claude') {
+      // The adapter's own subscription sign-in (its terminal auth method), run against the installed CLI.
+      const launch = await withCli(base, env)
+      code = await runInTerminal(launch.config.command, [...launch.config.args, '--cli', 'auth', 'login', '--claudeai'], launch.env)
+    } else {
+      code = await runInTerminal(await agentClis.resolve('codex', cliSetting('codex')), ['login'], env)
+    }
+    const status = profiles.accountStatus(profileId, agent, accountId)
+    if (code !== 0 && !status.signedIn) throw new Error(`Sign-in did not finish (exit code ${code ?? 'unknown'}).`)
+    // Its processes may have cached the signed-out state.
+    void sessions?.restartIdleAgent(runId(agent, profileId), true)
+    profiles.writeStatus()
+    emit({ type: 'profiles', state: profiles.state() })
+    return status
+  })
+
   // Settings → Phone, from a Gloss window only (SPEC → Remote and mobile).
   const phoneCall = (channel: string, fn: (...args: unknown[]) => unknown) =>
     ipcMain.handle(channel, async (e, ...args: unknown[]) => {
@@ -1507,6 +1560,13 @@ app.whenReady().then(async () => {
       emit({ type: 'settings', state: next })
       for (const run of changedRuns(next.global.profiles, previous.global.profiles)) pendingRuns.add(run)
       if (pendingRuns.size) void applyAccountChanges()
+      // An agent may edit the profiles in settings.json itself (SPEC → Profiles → Agent setup).
+      if (profilesService && JSON.stringify(next.global.profiles) !== JSON.stringify(previous.global.profiles)) {
+        profilesService.writeStatus()
+        emit({ type: 'profiles', state: profilesService.state() })
+        emit({ type: 'projects' })
+        agentClis.changed?.('claude')
+      }
       // Fires nativeTheme's 'updated', which recolors the window controls.
       if (next.global.theme !== previous.global.theme) nativeTheme.themeSource = next.global.theme
       shortcutBindings = next.global.shortcuts ?? {}
@@ -1536,6 +1596,21 @@ app.whenReady().then(async () => {
   })
   settings = settingsFile
   settingsFile.load()
+  profilesService = new ProfilesService({
+    dataDir,
+    settings: settingsFile,
+    credentials,
+    accounts,
+    current: currentProfile,
+    env: process.env,
+    forgetProfile: (id) => sessions?.forgetProfile(id),
+    // Windows and phones reload what depends on the profile (SPEC → Profiles → Switching).
+    changed: () => {
+      emit({ type: 'profiles', state: profilesService.state() })
+      emit({ type: 'projects' })
+      agentClis.changed?.('claude')
+    }
+  })
   // The first start with profiles writes them (SPEC → Profiles → Upgrading): an upgraded install's
   // Default adopts the agents it used, with their own logins and history; a new one's is empty.
   if (settingsFile.state().global.profiles === undefined) {
@@ -1553,6 +1628,7 @@ app.whenReady().then(async () => {
       console.error('[gloss] could not write the first profiles to settings.json', err)
     }
   }
+  profilesService.writeStatus()
   // Only installed copies update, and unsigned macOS builds can't (SPEC → Shipping).
   const updateLimit = !app.isPackaged ? 'dev' : process.platform === 'darwin' ? 'mac' : undefined
   updates = new Updates(app.getVersion(), updateLimit ? null : autoUpdater, (state) => emit({ type: 'updates', state }), updateLimit)

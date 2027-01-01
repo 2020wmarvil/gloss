@@ -39,6 +39,22 @@ export function makeApi(t: ApiTransport): GlossApi {
     readMarkdownImage: (src, cwd) => invoke(IPC.readMarkdownImage, src, cwd),
     openFileLink: (href) => invoke(IPC.openFileLink, href),
     search: (request) => invoke(IPC.search, request),
+    profiles: {
+      state: () => invoke(IPC.profilesState),
+      switch: (id) => invoke(IPC.profilesSwitch, id),
+      setActive: (profileId, agent, accountId) => invoke(IPC.profilesSetActive, profileId, agent, accountId),
+      create: (name, color) => invoke(IPC.profilesCreate, name, color),
+      rename: (id, name) => invoke(IPC.profilesRename, id, name),
+      recolor: (id, color) => invoke(IPC.profilesRecolor, id, color),
+      delete: (id) => invoke(IPC.profilesDelete, id),
+      newAccountId: (profileId, name) => invoke(IPC.profilesNewAccountId, profileId, name),
+      secrets: (profileId, accountId) => invoke(IPC.profilesSecrets, profileId, accountId),
+      saveAccount: (profileId, agent, draft) => invoke(IPC.profilesSaveAccount, profileId, agent, draft),
+      removeAccount: (profileId, agent, accountId) => invoke(IPC.profilesRemoveAccount, profileId, agent, accountId),
+      signIn: (profileId, agent, accountId) => invoke(IPC.profilesSignIn, profileId, agent, accountId),
+      signOut: (profileId, agent, accountId) => invoke(IPC.profilesSignOut, profileId, agent, accountId),
+      accountStatus: (profileId, agent, accountId) => invoke(IPC.profilesAccountStatus, profileId, agent, accountId)
+    },
     agents: {
       list: () => invoke(IPC.agentsList),
       rateLimits: () => invoke(IPC.agentsRateLimits),

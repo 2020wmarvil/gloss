@@ -227,3 +227,54 @@ export function parseRun(run: string): { agent: string; profile: string } {
   const at = run.lastIndexOf('@')
   return at < 0 ? { agent: run, profile: DEFAULT_PROFILE_ID } : { agent: run.slice(0, at), profile: run.slice(at + 1) }
 }
+
+/** Whether an account can be used: signed in (subscriptions), has its key (API key, cloud), or nothing to check. */
+export type AccountStatus = {
+  /** Subscriptions: signed in, signed out, or null when Gloss can't tell (a login kept in the macOS keychain). */
+  signedIn?: boolean | null
+  /** Who is signed in and on what plan, as the agent's login files say ("you@example.com · Max"). */
+  who?: string
+  /** API key and cloud accounts: whether a key is stored or its variable is set. */
+  hasKey?: boolean
+}
+
+/** The profiles, the main window's profile and each account's status, keyed `<profile>/<account>`. No secrets. */
+export type ProfilesState = {
+  profiles: Profile[]
+  current: string
+  status: Record<string, AccountStatus>
+  /** Why the profiles can't be changed right now (settings.json has a problem), if they can't. */
+  error?: string | null
+}
+
+/** An account's stored secrets as the desktop edit dialog sees them: never a key, only whether one is stored. */
+export type AccountSecretsView = {
+  hasKey: boolean
+  /** Each variable's value; null for one whose name looks secret (shown masked) but that has a value. */
+  variables: Record<string, string | null>
+}
+
+/** What the dialog saves: the account (a new one has an id from `newAccountId`) and any secrets typed. */
+export type AccountDraft = {
+  account: Account
+  /** A new key; omitted keeps the stored one. */
+  key?: string
+  /** Every variable's value; a null keeps the stored value (a masked one left untouched). */
+  variables?: Record<string, string | null>
+}
+
+/** A profile or account id from a name: lowercase letters, digits and hyphens, unique among `taken`. */
+export function slugId(name: string, taken: Iterable<string>, fallback = 'profile'): string {
+  const base = name.toLowerCase().normalize('NFKD').replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40) || fallback
+  const used = new Set(taken)
+  if (!used.has(base)) return base
+  for (let n = 2; ; n++) if (!used.has(`${base}-${n}`)) return `${base}-${n}`
+}
+
+/** Why `name` can't be an account's name in the profile, or null. `except`: the account being renamed. */
+export function accountNameProblem(profile: Profile, name: string, except?: string): string | null {
+  const wanted = name.trim().toLowerCase()
+  if (!wanted) return 'Enter a name'
+  const taken = Object.values(profile.agents).some((g) => g.accounts.some((a) => a.id !== except && a.name.trim().toLowerCase() === wanted))
+  return taken ? 'Another account in this profile has that name' : null
+}

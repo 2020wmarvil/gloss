@@ -338,7 +338,7 @@ export class Bridge {
         return null
       // A session's view arrives slim; what it left out comes when the phone shows it.
       case IPC.sessionsOpen: {
-        const view = (await this.opts.phoneApi.call(channel, args)) as SessionView
+        const view = (await this.opts.phoneApi.call(channel, args, deviceId)) as SessionView
         this.opened.set(ws, view)
         return slimView(view)
       }
@@ -368,7 +368,7 @@ export class Bridge {
         this.opts.onChange()
         return null
       default:
-        return this.opts.phoneApi.call(channel, args)
+        return this.opts.phoneApi.call(channel, args, deviceId)
     }
   }
 }

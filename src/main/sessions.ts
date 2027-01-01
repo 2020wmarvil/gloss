@@ -1394,6 +1394,38 @@ export class SessionManager {
     return warning
   }
 
+  /**
+   * A deleted profile (SPEC → Profiles → Deleting a profile): drops its sessions and projects from
+   * Gloss and stops its agent processes. The transcripts go with the profile's folders, which the
+   * caller deletes afterwards; an agent's own folder that a native account used is left alone.
+   */
+  async forgetProfile(profile: string): Promise<void> {
+    for (const session of this.deps.store.listSessions({ forks: true })) {
+      if ((session.profile ?? DEFAULT_PROFILE_ID) !== profile) continue
+      const rt = this.runtime(session.id)
+      this.endJobs(session.id, rt)
+      this.clearScheduledContinue(session.id)
+      if (rt.turn) await this.cancel(session.id).catch(() => {})
+      this.withdrawRequests(session.id)
+      this.deps.store.deleteSession(session.id)
+      this.runtimes.delete(session.id)
+      this.byAcpId.delete(session.acpSessionId)
+      this.deps.emit({ type: 'sessionDeleted', sessionId: session.id })
+    }
+    for (const project of this.deps.store.listProjects()) if (project.profile === profile) this.deps.store.removeProject(project.path)
+    for (const [run, slot] of [...this.agents]) {
+      if (parseRun(run).profile !== profile) continue
+      this.agents.delete(run)
+      clearTimeout(slot.rateLimitTimer)
+      try {
+        ;(await slot.connection)?.dispose()
+      } catch {
+        // Never started.
+      }
+    }
+    this.detachClosed()
+  }
+
   /** session/delete, remembering the id so a copy the agent lists again stays hidden (see agentSessions). */
   private deleteAgentSession(conn: AgentConnection, run: string, acpSessionId: string): Promise<void> {
     this.deps.store.addDeletedAgentSession(parseRun(run).agent, acpSessionId)

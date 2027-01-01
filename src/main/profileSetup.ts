@@ -34,27 +34,45 @@ const STATE_FILE = 'profile.json'
 export class CurrentProfile {
   private readonly path: string
   private id: string
+  /** Each paired phone's own profile, by device id; a phone without one follows the desktop's. */
+  private phones: Record<string, string> = {}
 
   constructor(dir: string) {
     this.path = join(dir, STATE_FILE)
     let id = DEFAULT_PROFILE_ID
     try {
-      const raw = JSON.parse(readFileSync(this.path, 'utf8')) as { current?: unknown }
+      const raw = JSON.parse(readFileSync(this.path, 'utf8')) as { current?: unknown; phones?: unknown }
       if (typeof raw.current === 'string') id = raw.current
+      if (raw.phones && typeof raw.phones === 'object' && !Array.isArray(raw.phones)) {
+        for (const [device, pid] of Object.entries(raw.phones)) if (typeof pid === 'string') this.phones[device] = pid
+      }
     } catch {
       // Not written yet, or unreadable: Default.
     }
     this.id = id
   }
 
-  /** The current profile among `profiles`: the saved one, else the first. */
-  get(profiles: readonly Profile[]): Profile | undefined {
-    return profiles.find((p) => p.id === this.id) ?? profiles[0]
+  /** The current profile among `profiles` (a phone's own when `phone` is given): the saved one, else the first. */
+  get(profiles: readonly Profile[], phone?: string): Profile | undefined {
+    const own = phone === undefined ? undefined : profiles.find((p) => p.id === this.phones[phone])
+    return own ?? profiles.find((p) => p.id === this.id) ?? profiles[0]
   }
 
-  set(id: string): void {
-    this.id = id
+  /** Switches the desktop's profile, or a phone's own when `phone` is given. */
+  set(id: string, phone?: string): void {
+    if (phone === undefined) this.id = id
+    else this.phones[phone] = id
+    this.save()
+  }
+
+  /** Drops a profile from the phones that were on it (they follow the desktop again). */
+  forget(id: string): void {
+    for (const [device, pid] of Object.entries(this.phones)) if (pid === id) delete this.phones[device]
+    this.save()
+  }
+
+  private save(): void {
     mkdirSync(join(this.path, '..'), { recursive: true })
-    writeFileSync(this.path, JSON.stringify({ current: id }) + '\n')
+    writeFileSync(this.path, JSON.stringify({ current: this.id, ...(Object.keys(this.phones).length ? { phones: this.phones } : {}) }) + '\n')
   }
 }
