@@ -6,7 +6,7 @@ import { useEffect, useRef, useState } from 'react'
 import { Braces, Check, ChevronDown, ChevronRight, Cloud, KeyRound, Pencil, Plus, User } from 'lucide-react'
 import { ColorPicker, PRESET_COLORS } from './ColorPicker'
 import {
-  accountKinds, accountNameProblem, SECRET_NAME,
+  accountKinds, accountNameProblem, cloudProviders, SECRET_NAME,
   type Account, type AccountKind, type AccountStatus, type CloudProvider, type Profile, type ProfilesState
 } from '@shared/profiles'
 import type { AgentInfo } from '@shared/types'
@@ -20,8 +20,11 @@ const ENV_EXAMPLE: Record<string, string[]> = { claude: ['ANTHROPIC_BASE_URL', '
 const PROVIDERS: { value: CloudProvider; label: string }[] = [
   { value: 'bedrock', label: 'Amazon Bedrock' },
   { value: 'vertex', label: 'Google Vertex AI' },
-  { value: 'foundry', label: 'Microsoft Foundry' }
+  { value: 'foundry', label: 'Microsoft Foundry' },
+  { value: 'azure', label: 'Azure OpenAI' }
 ]
+/** A Vertex region's placeholder: Claude's models live in a region, OpenAI's on Vertex default to the global location. */
+const VERTEX_REGION: Record<string, string> = { claude: 'us-east5', codex: 'global' }
 
 /** What an account row says under its name: its login, or what it uses. */
 export function accountWho(account: Account, status: AccountStatus | undefined): string {
@@ -31,6 +34,7 @@ export function accountWho(account: Account, status: AccountStatus | undefined):
     const provider = PROVIDERS.find((p) => p.value === account.provider)?.label ?? 'Cloud'
     if (account.provider === 'bedrock') return `${provider} · ${account.awsProfile ? `AWS profile ${account.awsProfile}` : 'API key'} · ${account.region ?? ''}`
     if (account.provider === 'vertex') return `${provider} · ${account.project ?? ''} · ${account.region ?? ''}`
+    if (account.provider === 'azure') return `${provider} · ${account.resource ?? ''} · ${account.deployment ?? ''}`
     return `${provider} · ${account.resource ?? ''}`
   }
   const n = account.variables?.length ?? 0
@@ -45,6 +49,8 @@ type Props = {
   /** Opens with the Add an agent menu open (first run). */
   addAgent?: boolean
   onChange(state: ProfilesState): void
+  /** The shown profile's MCP servers section, under its agents. */
+  mcp?(profile: Profile): React.ReactNode
 }
 
 export function ProfilesSettings(props: Props): React.JSX.Element {
@@ -197,6 +203,8 @@ export function ProfilesSettings(props: Props): React.JSX.Element {
         </section>
       )}
 
+      {props.mcp?.(profile)}
+
       <div className="pf-foot">
         <button className="pf-delete" disabled={state.profiles.length < 2} title={state.profiles.length < 2 ? "You can't delete your only profile" : undefined}
           onClick={() => setConfirmDelete(true)}>
@@ -333,15 +341,18 @@ export function AccountDialog(props: {
   const { profile, agent, account } = props
   const editing = !!account
   const kinds = accountKinds(agent)
+  const providers = PROVIDERS.filter((p) => cloudProviders(agent).includes(p.value))
   const [name, setName] = useState(account?.name ?? props.agentName)
   const [kind, setKind] = useState<AccountKind>(account?.kind ?? kinds[0])
   const [id, setId] = useState<string | null>(account?.id ?? null)
   const [provider, setProvider] = useState<CloudProvider>(account?.provider ?? 'bedrock')
+  const azure = provider === 'foundry' || provider === 'azure'
   const [region, setRegion] = useState(account?.region ?? '')
   const [bedrockAuth, setBedrockAuth] = useState<'profile' | 'key'>(account && account.provider === 'bedrock' && !account.awsProfile ? 'key' : 'profile')
   const [awsProfile, setAwsProfile] = useState(account?.awsProfile ?? '')
   const [project, setProject] = useState(account?.project ?? '')
   const [resource, setResource] = useState(account?.resource ?? '')
+  const [deployment, setDeployment] = useState(account?.deployment ?? '')
   const [key, setKey] = useState('')
   const [hasKey, setHasKey] = useState(false)
   const [vars, setVars] = useState<VarRow[]>(() =>
@@ -375,9 +386,12 @@ export function AccountDialog(props: {
   const formProblem = ((): string | null => {
     if (kind === 'apiKey' && !key.trim() && !(editing && account?.kind === 'apiKey' && (hasKey || account.keyEnv))) return 'Enter the API key'
     if (kind === 'cloud') {
-      if (provider !== 'foundry' && !region.trim()) return 'Enter a region'
+      if (!azure && !region.trim()) return 'Enter a region'
       if (provider === 'vertex' && !project.trim()) return 'Enter a Google Cloud project'
-      if (provider === 'foundry' && !resource.trim()) return 'Enter an Azure resource'
+      if (azure && !resource.trim()) return 'Enter an Azure resource'
+      if (provider === 'azure' && /^http:/i.test(resource.trim())) return 'The endpoint must start with https://'
+      if (provider === 'azure' && !deployment.trim()) return 'Enter the deployment'
+      if (provider === 'azure' && !key.trim() && !(editing && hasKey)) return 'Enter the API key'
       if (provider === 'bedrock' && bedrockAuth === 'profile' && !awsProfile.trim()) return 'Enter an AWS profile'
       if (provider === 'bedrock' && bedrockAuth === 'key' && !key.trim() && !(editing && hasKey)) return 'Enter the API key'
     }
@@ -426,12 +440,13 @@ export function AccountDialog(props: {
     const base: Account = { id, name: name.trim(), kind, ...(account?.native ? { native: true } : {}), ...(account?.keyEnv && kind === account.kind ? { keyEnv: account.keyEnv } : {}) }
     if (kind === 'cloud') {
       base.provider = provider
-      if (provider !== 'foundry') base.region = region.trim()
+      if (!azure) base.region = region.trim()
       if (provider === 'vertex') base.project = project.trim()
-      if (provider === 'foundry') base.resource = resource.trim()
+      if (azure) base.resource = resource.trim()
+      if (provider === 'azure') base.deployment = deployment.trim()
       if (provider === 'bedrock' && bedrockAuth === 'profile') base.awsProfile = awsProfile.trim()
     }
-    const typedKey = key.trim() && (kind === 'apiKey' || (kind === 'cloud' && !(provider === 'bedrock' && bedrockAuth === 'profile'))) ? key.trim() : undefined
+    const typedKey = key.trim() && (kind === 'apiKey' || (kind === 'cloud' && provider !== 'vertex' && !(provider === 'bedrock' && bedrockAuth === 'profile'))) ? key.trim() : undefined
     const variables = kind === 'env'
       ? Object.fromEntries(vars.filter((v) => v.name.trim() && (v.value === null || v.value !== '')).map((v) => [v.name.trim(), v.value]))
       : undefined
@@ -487,12 +502,16 @@ export function AccountDialog(props: {
     if (kind === 'cloud') return (
       <>
         <div className="pf-two">
-          {field('Provider', <Select id="pf-provider" ariaLabel="Provider" value={provider} options={PROVIDERS} onChange={(v) => setProvider(v as CloudProvider)} />)}
-          {provider === 'foundry'
-            ? field('Resource', <input id="pf-resource" className="pf-input" value={resource} onChange={(e) => setResource(e.target.value)} />, 'pf-resource')
-            : field('Region', <input id="pf-region" className="pf-input" placeholder={provider === 'bedrock' ? 'us-east-1' : 'us-east5'} value={region} onChange={(e) => setRegion(e.target.value)} />, 'pf-region')}
+          {field('Provider', <Select id="pf-provider" ariaLabel="Provider" value={provider} options={providers} onChange={(v) => setProvider(v as CloudProvider)} />)}
+          {azure
+            ? field('Resource', <input id="pf-resource" className="pf-input" spellCheck={false} value={resource} onChange={(e) => setResource(e.target.value)}
+                placeholder={provider === 'azure' ? 'Name or https:// endpoint' : ''} />, 'pf-resource')
+            : field(provider === 'vertex' && agent === 'codex' ? 'Location' : 'Region', <input id="pf-region" className="pf-input" spellCheck={false}
+                placeholder={provider === 'bedrock' ? 'us-east-1' : VERTEX_REGION[agent] ?? 'us-east5'} value={region} onChange={(e) => setRegion(e.target.value)} />, 'pf-region')}
         </div>
-        {provider === 'vertex' && field('Project', <input id="pf-project" className="pf-input" value={project} onChange={(e) => setProject(e.target.value)} />, 'pf-project')}
+        {provider === 'vertex' && field('Project', <input id="pf-project" className="pf-input" spellCheck={false} value={project} onChange={(e) => setProject(e.target.value)} />, 'pf-project')}
+        {provider === 'vertex' && <p className="pf-help">Signs in with your Google Cloud login: run <code>gcloud auth application-default login</code> once.</p>}
+        {provider === 'azure' && field('Deployment', <input id="pf-deployment" className="pf-input" spellCheck={false} placeholder="The model deployment's name" value={deployment} onChange={(e) => setDeployment(e.target.value)} />, 'pf-deployment')}
         {provider === 'bedrock' && field('Credentials', (
           <div className="pf-credentials">
             <Segmented id="pf-bedrock-auth" ariaLabel="Credentials" value={bedrockAuth}
@@ -503,7 +522,7 @@ export function AccountDialog(props: {
                   placeholder={editing && hasKey ? 'Stored. Type a new key to replace it.' : ''} onChange={(e) => setKey(e.target.value)} />}
           </div>
         ))}
-        {provider === 'foundry' && keyField('API key')}
+        {azure && keyField('API key')}
       </>
     )
     return field('Variables', (

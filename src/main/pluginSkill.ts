@@ -35,7 +35,7 @@ function settingsSkill({ settings, runtime, agents }: Context, name: string): st
   const ids = agents.map(a => `\`${a.id}\` (${a.name})`).join(', ')
   return `---
 name: ${name}
-description: "Read or change the user's Gloss settings: profiles, agents and their accounts (subscriptions, API keys, Bedrock, Vertex, Foundry, proxies), MCP servers, the Chats vault, permissions, editor, theme and the rest of settings.json. Use when the user asks to set up or change anything in Gloss's settings, a profile, or an account."
+description: "Read or change the user's Gloss settings: profiles, agents and their accounts (subscriptions, API keys, Bedrock, Vertex, Foundry, Azure OpenAI, proxies), MCP servers, the Chats vault, permissions, editor, theme and the rest of settings.json. Use when the user asks to set up or change anything in Gloss's settings, a profile, or an account."
 ---
 
 # Gloss settings
@@ -90,14 +90,16 @@ A profile is a data boundary: its own agents with their accounts, its own projec
 
 ### Account kinds
 
-Which kinds an agent takes: Claude Code all four; Codex \`subscription\`, \`apiKey\` and \`env\`; other agents \`env\` only.
+Which kinds an agent takes: Claude Code and Codex all four; other agents \`env\` only.
 
 - \`subscription\`: the agent's own login (Claude Pro, Max, Team; a ChatGPT plan). Gloss keeps nothing secret. Each account has its own config folder (\`CLAUDE_CONFIG_DIR\` or \`CODEX_HOME\`) under \`${dataDir}${sep}profiles\`, whose history is shared with the profile's other accounts of that agent. \`native: true\` marks the one account that uses the agent's own folder (\`~/.claude\`, \`~/.codex\`); only Default of an upgraded install has it. Never set it on a new account.
 - \`apiKey\`: an Anthropic Console or OpenAI Platform key, billed per token. The key is in credentials.json, or \`"keyEnv": "NAME"\` reads it from a variable in Gloss's environment.
-- \`cloud\` (Claude Code): \`"provider"\` is \`bedrock\`, \`vertex\` or \`foundry\`.
+- \`cloud\`: \`"provider"\` is \`bedrock\`, \`vertex\` or \`foundry\` for Claude Code, and \`bedrock\`, \`vertex\` or \`azure\` for Codex.
   - Bedrock: \`region\`, and either \`awsProfile\` (a profile in \`~/.aws\`, preferred) or a Bedrock API key in credentials.json (or \`keyEnv\`).
-  - Vertex: \`region\` and \`project\`; credentials come from the gcloud login on this computer.
-  - Foundry: \`resource\` (the Azure resource name), and optionally a key in credentials.json or \`keyEnv\`; without one, Azure's default credentials are used.
+  - Vertex: \`region\` and \`project\`; credentials come from the gcloud login on this computer (\`gcloud auth application-default login\`). For Codex the region is Vertex's location, usually \`global\`.
+  - Foundry (Claude Code): \`resource\` (the Azure resource name), and optionally a key in credentials.json or \`keyEnv\`; without one, Azure's default credentials are used.
+  - Azure OpenAI (Codex): \`resource\` (the resource name, or its \`https://\` endpoint), \`deployment\` (the deployment Codex uses as its model), and a key in credentials.json or \`keyEnv\` (Codex can't sign in with Entra ID).
+  - A Codex conversation stays on the provider it started on: after switching a profile's Codex account to another provider, older conversations can't continue until it is switched back.
 - \`env\`: environment variables for the agent, such as a proxy (\`ANTHROPIC_BASE_URL\` and \`ANTHROPIC_AUTH_TOKEN\`, or \`OPENAI_BASE_URL\` and \`OPENAI_API_KEY\`). \`"variables"\` lists the names; every value is in credentials.json. This is the only kind OpenCode and custom agents take; a custom agent's definition keeps launch settings that are the same in every profile, and the account's variables win over the definition's when both set one.
 
 ### credentials.json

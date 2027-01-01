@@ -81,7 +81,7 @@ export class ProfilesService {
 
   /** Whether the account can be used, from its login files or stored key. Never reads a secret out. */
   status(profile: Profile, agent: string, account: Account): AccountStatus {
-    if (account.kind === 'apiKey' || (account.kind === 'cloud' && (account.provider === 'foundry' || (account.provider === 'bedrock' && !account.awsProfile)))) {
+    if (account.kind === 'apiKey' || (account.kind === 'cloud' && (account.provider === 'foundry' || account.provider === 'azure' || (account.provider === 'bedrock' && !account.awsProfile)))) {
       const hasKey = account.keyEnv ? !!this.deps.env?.[account.keyEnv] : !!this.deps.credentials.get(profile.id, account.id).key
       return { hasKey }
     }

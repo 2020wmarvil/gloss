@@ -49,7 +49,10 @@ const FOLDER_AGENTS: Record<string, FolderAgent> = {
     shared: ['sessions', 'archived_sessions'],
     copied: ['config.toml', 'AGENTS.md'],
     sharedVars: ['CODEX_SQLITE_HOME'],
-    provider: ['OPENAI_API_KEY', 'CODEX_API_KEY', 'OPENAI_BASE_URL']
+    provider: [
+      'OPENAI_API_KEY', 'CODEX_API_KEY', 'OPENAI_BASE_URL',
+      'MODEL_PROVIDER', 'AWS_BEARER_TOKEN_BEDROCK', 'GOOGLE_CLOUD_PROJECT', 'GOOGLE_CLOUD_LOCATION', 'AZURE_OPENAI_API_KEY'
+    ]
   }
 }
 
@@ -58,6 +61,18 @@ export type AccountEnv = {
   set: Record<string, string>
   /** Variables from Gloss's environment to drop. */
   unset: string[]
+  /** Codex settings merged into `CODEX_CONFIG`, which codex-acp passes to Codex as `-c` overrides (an Azure OpenAI account's provider and model). */
+  codexConfig?: Record<string, unknown>
+}
+
+/** Codex's settings for an Azure OpenAI account: a provider at the resource's v1 endpoint, and its deployment as the model. */
+export function azureCodexConfig(resource: string, deployment: string): Record<string, unknown> {
+  const url = /^https:\/\//i.test(resource) ? resource.replace(/\/+$/, '') : `https://${resource}.openai.azure.com`
+  const base = /\/openai\/v1$/i.test(url) ? url : `${url}/openai/v1`
+  return {
+    model: deployment,
+    model_providers: { azure: { name: 'Azure OpenAI', base_url: base, env_key: 'AZURE_OPENAI_API_KEY', wire_api: 'responses' } }
+  }
 }
 
 export type AccountsOptions = {
@@ -126,6 +141,7 @@ export class Accounts {
     const a = FOLDER_AGENTS[agent]
     const set: Record<string, string> = {}
     const unset = [...(a?.provider ?? [])]
+    let codexConfig: Record<string, unknown> | undefined
     if (a) {
       set[a.homeVar] = this.accountHome(profile, agent, account)!
       for (const name of a.sharedVars ?? []) set[name] = this.sharedHome(profile, agent)!
@@ -157,21 +173,56 @@ export class Accounts {
         const value = account.keyEnv ? this.glossEnv[account.keyEnv] : secrets.key
         if (value) set.ANTHROPIC_FOUNDRY_API_KEY = value
       }
+    } else if (account.kind === 'cloud' && agent === 'codex') {
+      // Codex's built-in providers (`amazon-bedrock`, `gcp`) and a custom one for Azure, picked with
+      // codex-acp's MODEL_PROVIDER; nothing is written to Codex's config.toml.
+      if (account.provider === 'bedrock') {
+        set.MODEL_PROVIDER = 'amazon-bedrock'
+        set.AWS_REGION = account.region!
+        if (account.awsProfile) set.AWS_PROFILE = account.awsProfile
+        else set.AWS_BEARER_TOKEN_BEDROCK = key()
+      } else if (account.provider === 'vertex') {
+        // Credentials come from the gcloud application-default login.
+        set.MODEL_PROVIDER = 'gcp'
+        set.GOOGLE_CLOUD_PROJECT = account.project!
+        set.GOOGLE_CLOUD_LOCATION = account.region!
+      } else if (account.provider === 'azure') {
+        set.MODEL_PROVIDER = 'azure'
+        set.AZURE_OPENAI_API_KEY = key()
+        codexConfig = azureCodexConfig(account.resource!, account.deployment!)
+      }
     } else if (account.kind === 'env') {
       for (const name of account.variables ?? []) {
         const value = secrets.variables?.[name]
         if (value !== undefined) set[name] = value
       }
     }
-    return { set, unset: unset.filter((name) => !(name in set)) }
+    return { set, unset: unset.filter((name) => !(name in set)), ...(codexConfig ? { codexConfig } : {}) }
   }
 }
 
-/** Applies an account's variables to an environment. */
+/**
+ * Applies an account's variables to an environment. Its Codex settings are merged into the
+ * `CODEX_CONFIG` already there (the user's own and Gloss's plugin hooks and subagents), its
+ * providers beside theirs.
+ */
 export function withAccountEnv(base: NodeJS.ProcessEnv, account: AccountEnv): NodeJS.ProcessEnv {
   const env = { ...base }
   for (const name of account.unset) delete env[name]
-  return { ...env, ...account.set }
+  const next: NodeJS.ProcessEnv = { ...env, ...account.set }
+  if (account.codexConfig) {
+    let own: Record<string, unknown> = {}
+    try {
+      const parsed: unknown = JSON.parse(env.CODEX_CONFIG ?? '{}')
+      if (typeof parsed === 'object' && parsed !== null && !Array.isArray(parsed)) own = parsed as Record<string, unknown>
+    } catch {
+      // Not JSON: codex-acp couldn't read it either, so the account's settings stand alone.
+    }
+    const providers = typeof own.model_providers === 'object' && own.model_providers !== null ? own.model_providers : {}
+    const extra = account.codexConfig.model_providers as Record<string, unknown> | undefined
+    next.CODEX_CONFIG = JSON.stringify({ ...own, ...account.codexConfig, ...(extra ? { model_providers: { ...providers, ...extra } } : {}) })
+  }
+  return next
 }
 
 /**

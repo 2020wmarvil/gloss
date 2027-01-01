@@ -8,7 +8,14 @@ import { mcpError, type McpServer } from './mcp'
 
 export type AccountKind = 'subscription' | 'apiKey' | 'cloud' | 'env'
 
-export type CloudProvider = 'bedrock' | 'vertex' | 'foundry'
+export type CloudProvider = 'bedrock' | 'vertex' | 'foundry' | 'azure'
+
+/** The clouds each agent's cloud accounts can use: Claude Code's own three, and Codex's built-in Bedrock and Vertex providers plus Azure OpenAI. */
+export function cloudProviders(agent: string): readonly CloudProvider[] {
+  if (agent === 'claude') return ['bedrock', 'vertex', 'foundry']
+  if (agent === 'codex') return ['bedrock', 'vertex', 'azure']
+  return []
+}
 
 export type Account = {
   id: string
@@ -23,14 +30,16 @@ export type Account = {
   keyEnv?: string
   /** cloud */
   provider?: CloudProvider
-  /** cloud: AWS region (Bedrock) or Google Cloud region (Vertex). */
+  /** cloud: AWS region (Bedrock) or Google Cloud region (Vertex; Codex calls it the location, often `global`). */
   region?: string
   /** cloud, Bedrock: an AWS profile in ~/.aws; without it the key comes from credentials.json or `keyEnv`. */
   awsProfile?: string
   /** cloud, Vertex: the Google Cloud project; credentials come from the gcloud login. */
   project?: string
-  /** cloud, Foundry: the Azure resource name. */
+  /** cloud, Foundry and Azure OpenAI: the Azure resource name (Azure OpenAI also takes its endpoint URL). */
   resource?: string
+  /** cloud, Azure OpenAI: the deployment Codex uses as its model. */
+  deployment?: string
   /** env: the variables' names; their values are in credentials.json. */
   variables?: string[]
 }
@@ -93,7 +102,7 @@ export const SECRET_NAME = /KEY|TOKEN|SECRET|PASSWORD/i
  */
 export function accountKinds(agent: string): readonly AccountKind[] {
   if (agent === 'claude') return ['subscription', 'apiKey', 'cloud', 'env']
-  if (agent === 'codex') return ['subscription', 'apiKey', 'env']
+  if (agent === 'codex') return ['subscription', 'apiKey', 'cloud', 'env']
   return ['env']
 }
 
@@ -116,14 +125,19 @@ function accountError(agent: string, value: unknown): string | null {
   if ('apiKey' in a || 'env' in a || 'key' in a || 'token' in a) return `account ${a.id}: secrets belong in credentials.json, not settings.json`
   if (a.native !== undefined && typeof a.native !== 'boolean') return `account ${a.id}: native must be true or false`
   if (a.native && a.kind !== 'subscription' && accountKinds(agent).includes('subscription')) return `account ${a.id}: only a subscription account can be native`
-  for (const key of ['region', 'awsProfile', 'project', 'resource']) if (!optionalString(a, key)) return `account ${a.id}: ${key} must be a non-empty string`
+  for (const key of ['region', 'awsProfile', 'project', 'resource', 'deployment']) if (!optionalString(a, key)) return `account ${a.id}: ${key} must be a non-empty string`
   if (a.keyEnv !== undefined && (typeof a.keyEnv !== 'string' || !ENV_NAME.test(a.keyEnv))) return `account ${a.id}: keyEnv must be a variable name`
   if (a.kind === 'cloud') {
-    if (!['bedrock', 'vertex', 'foundry'].includes(a.provider as string)) return `account ${a.id}: provider must be bedrock, vertex or foundry`
-    if (a.provider !== 'foundry' && typeof a.region !== 'string') return `account ${a.id}: enter a region`
+    const providers = cloudProviders(agent)
+    if (!providers.includes(a.provider as CloudProvider)) return `account ${a.id}: provider must be ${providers.slice(0, -1).join(', ')} or ${providers.at(-1)}`
+    const azure = a.provider === 'foundry' || a.provider === 'azure'
+    if (!azure && typeof a.region !== 'string') return `account ${a.id}: enter a region`
     if (a.provider === 'vertex' && typeof a.project !== 'string') return `account ${a.id}: enter a Google Cloud project`
-    if (a.provider === 'foundry' && typeof a.resource !== 'string') return `account ${a.id}: enter an Azure resource`
+    if (azure && typeof a.resource !== 'string') return `account ${a.id}: enter an Azure resource`
+    if (a.provider === 'azure' && typeof a.deployment !== 'string') return `account ${a.id}: enter the Azure deployment`
+    if (a.provider === 'azure' && /^https?:/i.test(a.resource as string) && !/^https:\/\/[^\s/]+/i.test(a.resource as string)) return `account ${a.id}: the Azure endpoint must be an https URL`
   } else if (a.provider !== undefined) return `account ${a.id}: provider is only for cloud accounts`
+  if (a.deployment !== undefined && a.provider !== 'azure') return `account ${a.id}: deployment is only for Azure OpenAI accounts`
   if (a.variables !== undefined) {
     if (a.kind !== 'env') return `account ${a.id}: variables are only for env accounts`
     if (!Array.isArray(a.variables) || a.variables.some((v) => typeof v !== 'string' || !ENV_NAME.test(v))) return `account ${a.id}: variables must be a list of variable names`
@@ -232,11 +246,12 @@ export const profilesSchema = {
                   kind: { enum: ['subscription', 'apiKey', 'cloud', 'env'] },
                   native: { type: 'boolean', description: "Uses the agent's own login and history folder." },
                   keyEnv: { type: 'string', pattern: ENV_NAME.source, description: "A variable in Gloss's environment holding the key, instead of credentials.json." },
-                  provider: { enum: ['bedrock', 'vertex', 'foundry'] },
+                  provider: { enum: ['bedrock', 'vertex', 'foundry', 'azure'], description: 'Claude Code: bedrock, vertex or foundry. Codex: bedrock, vertex or azure.' },
                   region: { type: 'string' },
                   awsProfile: { type: 'string' },
                   project: { type: 'string' },
                   resource: { type: 'string' },
+                  deployment: { type: 'string', description: 'Azure OpenAI (Codex): the deployment used as the model.' },
                   variables: { type: 'array', items: { type: 'string', pattern: ENV_NAME.source }, description: 'Variable names; their values are in credentials.json.' }
                 }
               }

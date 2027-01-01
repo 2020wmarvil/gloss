@@ -2,7 +2,7 @@ import { mkdirSync, mkdtempSync, readFileSync, writeFileSync, existsSync } from 
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { Accounts, withAccountEnv } from './accounts'
+import { Accounts, azureCodexConfig, withAccountEnv } from './accounts'
 import type { Account, Profile } from '../shared/profiles'
 
 const temp = (): string => mkdtempSync(join(tmpdir(), 'gloss-accounts-'))
@@ -84,6 +84,50 @@ describe('Accounts', () => {
     expect(codex.set).toEqual({ CODEX_HOME: join(data, 'profiles', 'work', 'codex', 'accounts', 'c'), CODEX_SQLITE_HOME: join(data, 'profiles', 'work', 'codex', 'shared') })
 
     expect(accounts.environment(p, 'opencode', acct(p, 'opencode', 'o'), { variables: { OLLAMA_HOST: 'http://h' } })).toEqual({ set: { OLLAMA_HOST: 'http://h' }, unset: [] })
+  })
+
+  it('builds Codex cloud environments with codex-acp\'s MODEL_PROVIDER', () => {
+    const accounts = new Accounts({ dataDir: temp(), home: temp(), env: {} })
+    const p = work()
+    p.agents.codex.accounts.push(
+      { id: 'br', name: 'Bedrock', kind: 'cloud', provider: 'bedrock', region: 'us-east-1' },
+      { id: 'brp', name: 'Bedrock SSO', kind: 'cloud', provider: 'bedrock', region: 'eu-west-1', awsProfile: 'dev' },
+      { id: 'vx', name: 'Vertex', kind: 'cloud', provider: 'vertex', region: 'global', project: 'acme' },
+      { id: 'az', name: 'Azure', kind: 'cloud', provider: 'azure', resource: 'acme-ai', deployment: 'gpt-prod' }
+    )
+    const br = accounts.environment(p, 'codex', acct(p, 'codex', 'br'), { key: 'bt' })
+    expect(br.set).toMatchObject({ MODEL_PROVIDER: 'amazon-bedrock', AWS_REGION: 'us-east-1', AWS_BEARER_TOKEN_BEDROCK: 'bt' })
+    expect(br.unset).toEqual(expect.arrayContaining(['OPENAI_API_KEY', 'GOOGLE_CLOUD_PROJECT', 'AZURE_OPENAI_API_KEY']))
+    expect(() => accounts.environment(p, 'codex', acct(p, 'codex', 'br'), {})).toThrow(/has no key/)
+    const brp = accounts.environment(p, 'codex', acct(p, 'codex', 'brp'), {}).set
+    expect(brp).toMatchObject({ MODEL_PROVIDER: 'amazon-bedrock', AWS_PROFILE: 'dev' })
+    expect(brp).not.toHaveProperty('AWS_BEARER_TOKEN_BEDROCK')
+    expect(accounts.environment(p, 'codex', acct(p, 'codex', 'vx'), {}).set).toMatchObject({ MODEL_PROVIDER: 'gcp', GOOGLE_CLOUD_PROJECT: 'acme', GOOGLE_CLOUD_LOCATION: 'global' })
+    const az = accounts.environment(p, 'codex', acct(p, 'codex', 'az'), { key: 'azk' })
+    expect(az.set).toMatchObject({ MODEL_PROVIDER: 'azure', AZURE_OPENAI_API_KEY: 'azk' })
+    expect(az.codexConfig).toEqual(azureCodexConfig('acme-ai', 'gpt-prod'))
+    // A subscription account drops an inherited provider choice.
+    expect(accounts.environment(p, 'codex', acct(p, 'codex', 'c'), {}).unset).toContain('MODEL_PROVIDER')
+  })
+
+  it('points Azure OpenAI at the resource\'s v1 endpoint', () => {
+    expect(azureCodexConfig('acme-ai', 'gpt-prod')).toEqual({
+      model: 'gpt-prod',
+      model_providers: { azure: { name: 'Azure OpenAI', base_url: 'https://acme-ai.openai.azure.com/openai/v1', env_key: 'AZURE_OPENAI_API_KEY', wire_api: 'responses' } }
+    })
+    expect((azureCodexConfig('https://acme.services.ai.azure.com/', 'd').model_providers as { azure: { base_url: string } }).azure.base_url).toBe('https://acme.services.ai.azure.com/openai/v1')
+    expect((azureCodexConfig('https://acme.openai.azure.com/openai/v1', 'd').model_providers as { azure: { base_url: string } }).azure.base_url).toBe('https://acme.openai.azure.com/openai/v1')
+  })
+
+  it('merges an account\'s Codex settings into CODEX_CONFIG', () => {
+    const own = JSON.stringify({ hooks: { Stop: [] }, model_providers: { local: { base_url: 'http://l' } } })
+    const env = withAccountEnv({ CODEX_CONFIG: own }, { set: { MODEL_PROVIDER: 'azure' }, unset: [], codexConfig: azureCodexConfig('r', 'd') })
+    const merged = JSON.parse(env.CODEX_CONFIG!)
+    expect(merged.hooks).toEqual({ Stop: [] })
+    expect(merged.model).toBe('d')
+    expect(Object.keys(merged.model_providers)).toEqual(['local', 'azure'])
+    expect(JSON.parse(withAccountEnv({ CODEX_CONFIG: 'not json' }, { set: {}, unset: [], codexConfig: { model: 'd' } }).CODEX_CONFIG!)).toEqual({ model: 'd' })
+    expect(withAccountEnv({ CODEX_CONFIG: own }, { set: {}, unset: [] }).CODEX_CONFIG).toBe(own)
   })
 
   it('applies an account environment', () => {
