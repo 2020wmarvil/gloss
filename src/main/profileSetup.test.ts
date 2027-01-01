@@ -10,7 +10,7 @@ const agentName = (id: string): string => names[id] ?? id
 
 describe('initialProfiles', () => {
   it('gives a new install an empty Default', () => {
-    expect(initialProfiles({ upgraded: false, usedAgents: [], defaultAgent: 'claude', agentName })).toEqual([{ id: 'default', name: 'Default', color: '#8a867d', agents: {} }])
+    expect(initialProfiles({ upgraded: false, usedAgents: [], defaultAgent: 'claude', agentName })).toEqual([{ id: 'default', name: 'Default', color: '#4f8ef7', agents: {} }])
   })
 
   it('adopts every agent an upgraded install could run, with their own folders', () => {

@@ -4,6 +4,7 @@
 // and credentials.json.
 import { useEffect, useRef, useState } from 'react'
 import { Braces, Check, ChevronDown, ChevronRight, Cloud, KeyRound, Pencil, Plus, User } from 'lucide-react'
+import { ColorPicker, PRESET_COLORS } from './ColorPicker'
 import {
   accountKinds, accountNameProblem, SECRET_NAME,
   type Account, type AccountKind, type AccountStatus, type CloudProvider, type Profile, type ProfilesState
@@ -11,8 +12,6 @@ import {
 import type { AgentInfo } from '@shared/types'
 import { errorText } from './errors'
 import { Segmented, Select } from './Select'
-
-export const PROFILE_COLORS = ['#4f8ef7', '#2fa36b', '#e0a030', '#d9534f', '#9b6bdf', '#8a867d']
 
 const KIND_LABEL: Record<AccountKind, string> = { subscription: 'Subscription', apiKey: 'API key', cloud: 'Cloud', env: 'Variables' }
 const KIND_ICON: Record<AccountKind, React.JSX.Element> = { subscription: <User />, apiKey: <KeyRound />, cloud: <Cloud />, env: <Braces /> }
@@ -55,6 +54,8 @@ export function ProfilesSettings(props: Props): React.JSX.Element {
   const profile = state.profiles.find((p) => p.id === shownId) ?? state.profiles.find((p) => p.id === state.current) ?? state.profiles[0]
   const [titleMenu, setTitleMenu] = useState(false)
   const [colorPop, setColorPop] = useState(false)
+  /** The color being picked, saved when the picker closes. */
+  const [color, setColor] = useState<string | null>(null)
   const [agentMenu, setAgentMenu] = useState(props.addAgent === true)
   const [renaming, setRenaming] = useState(false)
   const [newProfile, setNewProfile] = useState(false)
@@ -62,6 +63,13 @@ export function ProfilesSettings(props: Props): React.JSX.Element {
   const [dialog, setDialog] = useState<{ agent: string; account?: Account } | null>(null)
   const [error, setError] = useState<string | null>(null)
   const root = useRef<HTMLDivElement>(null)
+
+  // The picked color is saved once, when the picker closes, not on every drag.
+  useEffect(() => {
+    if (colorPop || color === null) return
+    if (!profile || color === profile.color.toLowerCase()) setColor(null)
+    else void run(() => window.gloss.profiles.recolor(profile.id, color)).then(() => setColor(null))
+  }, [colorPop])
 
   useEffect(() => {
     if (!titleMenu && !colorPop && !agentMenu) return
@@ -110,16 +118,13 @@ export function ProfilesSettings(props: Props): React.JSX.Element {
   )
 
   return (
-    <div className="pf-page" ref={root} style={{ ['--pc' as string]: profile.color }}>
+    <div className="pf-page" ref={root} style={{ ['--pc' as string]: color ?? profile.color }}>
       <div className="pf-titlerow">
         <span className="pf-pop-anchor">
           <button className="pf-dot" title="Color" aria-label="Profile color" onClick={() => setColorPop((o) => !o)} />
           {colorPop && (
-            <div className="pf-pop pf-colors" role="menu" aria-label="Color">
-              {PROFILE_COLORS.map((c) => (
-                <button key={c} className={c.toLowerCase() === profile.color.toLowerCase() ? 'pf-swatch on' : 'pf-swatch'} style={{ ['--c' as string]: c }}
-                  aria-label={c} onClick={() => { setColorPop(false); void run(() => window.gloss.profiles.recolor(profile.id, c)) }} />
-              ))}
+            <div className="pf-pop pf-colors" role="dialog" aria-label="Profile color">
+              <ColorPicker value={color ?? profile.color} onChange={setColor} />
             </div>
           )}
         </span>
@@ -130,7 +135,7 @@ export function ProfilesSettings(props: Props): React.JSX.Element {
           }} />
         ) : (
           <span className="pf-pop-anchor">
-            <button className="pf-titlebtn" aria-haspopup="menu" aria-expanded={titleMenu} title="Switch, rename or create profiles"
+            <button className="pf-titlebtn" aria-haspopup="menu" aria-expanded={titleMenu} title="Switch profiles. Double-click to rename."
               onClick={() => setTitleMenu((o) => !o)} onDoubleClick={() => { setTitleMenu(false); setRenaming(true) }}>
               <h2>{profile.name}</h2>
               <ChevronDown />
@@ -145,63 +150,51 @@ export function ProfilesSettings(props: Props): React.JSX.Element {
                     {p.id === profile.id && <Check className="profile-check" aria-hidden />}
                   </button>
                 ))}
-                <hr />
-                <button role="menuitem" onClick={() => { setTitleMenu(false); setRenaming(true) }}>Rename</button>
-                <button role="menuitem" onClick={() => { setTitleMenu(false); setNewProfile(true) }}>New</button>
               </div>
             )}
           </span>
         )}
+        <button className="pf-newbtn" title="New profile" aria-label="New profile" onClick={() => setNewProfile(true)}><Plus /></button>
       </div>
       {(error || state.error) && <p className="settings-problem" role="alert">{error ?? state.error}</p>}
 
-      {agentIds.length === 0 ? (
-        <div className="pf-group pf-empty">
-          <b>No agents yet</b>
-          <span className="pf-pop-anchor">
-            <button className="secondary sm" onClick={() => setAgentMenu((o) => !o)} disabled={missing.length === 0}>Add an agent</button>
-            {agentPicker}
-          </span>
-        </div>
-      ) : (
-        <>
-          {agentIds.map((agent) => (
-            <section key={agent} className="pf-sec" aria-label={name(agent)}>
-              <div className="pf-sechead">
-                <h3>{name(agent)}</h3>
-                <button className="pf-textbtn" onClick={() => setDialog({ agent })}>Add account</button>
-              </div>
-              <div className="pf-group">
-                {profile.agents[agent].accounts.map((a) => {
-                  const status = state.status[`${profile.id}/${a.id}`]
-                  const who = accountWho(a, status)
-                  return (
-                    <button key={a.id} className="pf-row" onClick={() => setDialog({ agent, account: a })}>
-                      <span className="pf-row-text">
-                        {a.name}
-                        {who && <span className="pf-sub">{who}</span>}
-                      </span>
-                      {status?.signedIn === false && <span className="pf-signedout">Signed out</span>}
-                      {status?.hasKey === false && <span className="pf-signedout">No key</span>}
-                      <ChevronRight className="pf-chev" />
-                    </button>
-                  )
-                })}
-              </div>
-            </section>
-          ))}
-          {missing.length > 0 && (
-            <section className="pf-sec pf-pop-anchor">
-              <div className="pf-group">
-                <button className="pf-row pf-addrow" aria-haspopup="menu" aria-expanded={agentMenu} onClick={() => setAgentMenu((o) => !o)}>
-                  <span className="pf-row-text">Add an agent</span>
+      {agentIds.length === 0 && <p className="pf-none">No agents in {profile.name} yet.</p>}
+      {agentIds.map((agent) => (
+        <section key={agent} className="pf-sec" aria-label={name(agent)}>
+          <div className="pf-sechead">
+            <h3>{name(agent)}</h3>
+            <button className="pf-textbtn" onClick={() => setDialog({ agent })}>Add account</button>
+          </div>
+          <div className="pf-group">
+            {profile.agents[agent].accounts.map((a) => {
+              const status = state.status[`${profile.id}/${a.id}`]
+              const who = accountWho(a, status)
+              return (
+                <button key={a.id} className="pf-row" onClick={() => setDialog({ agent, account: a })}>
+                  <span className="pf-row-text">
+                    {a.name}
+                    {who && <span className="pf-sub">{who}</span>}
+                  </span>
+                  {status?.signedIn === false && <span className="pf-signedout">Signed out</span>}
+                  {status?.hasKey === false && <span className="pf-signedout">No key</span>}
                   <ChevronRight className="pf-chev" />
                 </button>
-              </div>
-              {agentPicker}
-            </section>
-          )}
-        </>
+              )
+            })}
+          </div>
+        </section>
+      ))}
+      {missing.length > 0 && (
+        <section className="pf-sec pf-addsec">
+          <div className="pf-group">
+            <button className="pf-row pf-addrow" aria-haspopup="menu" aria-expanded={agentMenu} onClick={() => setAgentMenu((o) => !o)}>
+              <Plus className="pf-addicon" aria-hidden />
+              <span className="pf-row-text">Add an agent</span>
+              <ChevronDown className="pf-chev" />
+            </button>
+          </div>
+          {agentPicker}
+        </section>
       )}
 
       <div className="pf-foot">
@@ -274,14 +267,13 @@ function RenameTitle({ name, onDone }: { name: string; onDone(value: string | nu
           if (e.key === 'Escape') { e.stopPropagation(); finish(false) }
         }}
         onBlur={() => finish(true)} />
-      <span className="pf-hint">Enter to save · Esc to cancel</span>
     </span>
   )
 }
 
 function NewProfileDialog(props: { taken: string[]; onCancel(): void; onCreate(name: string, color: string): Promise<void> }): React.JSX.Element {
   const [name, setName] = useState('')
-  const [color, setColor] = useState(PROFILE_COLORS[4])
+  const [color, setColor] = useState(PRESET_COLORS[4])
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
   const problem = !name.trim() ? 'Enter a name' : props.taken.some((t) => t.trim().toLowerCase() === name.trim().toLowerCase()) ? 'Another profile has that name' : null
@@ -298,7 +290,7 @@ function NewProfileDialog(props: { taken: string[]; onCancel(): void; onCreate(n
   }
   return (
     <div className="dialog-backdrop" onKeyDown={(e) => { if (e.key === 'Escape') { e.stopPropagation(); props.onCancel() } }}>
-      <div className="pf-dialog" role="dialog" aria-modal="true" aria-labelledby="pf-new-title">
+      <div className="pf-dialog" style={{ ['--pc' as string]: color }} role="dialog" aria-modal="true" aria-labelledby="pf-new-title">
         <div className="pf-dhead"><h2 id="pf-new-title">New profile</h2></div>
         <div className="pf-form solo">
           <div className="pf-field">
@@ -308,11 +300,7 @@ function NewProfileDialog(props: { taken: string[]; onCancel(): void; onCreate(n
           </div>
           <div className="pf-field">
             <label>Color</label>
-            <div className="pf-swatches" role="radiogroup" aria-label="Color">
-              {PROFILE_COLORS.map((c) => (
-                <button key={c} role="radio" aria-checked={c === color} aria-label={c} className={c === color ? 'pf-swatch on' : 'pf-swatch'} style={{ ['--c' as string]: c }} onClick={() => setColor(c)} />
-              ))}
-            </div>
+            <ColorPicker value={color} onChange={setColor} />
           </div>
           {error && <p className="dialog-error">{error}</p>}
         </div>
@@ -488,7 +476,11 @@ export function AccountDialog(props: {
             : <button className="ghost sm" disabled={busy !== null} onClick={() => void signOut()}>Sign out</button>}
         </div>
       ) : (
-        <div><button className="secondary pf-signbtn" disabled={!id || busy !== null} onClick={() => void signIn()}><User />{busy === 'signIn' ? 'Waiting for sign-in…' : 'Sign in…'}</button></div>
+        <div className="pf-card">
+          <span className="pf-av empty" aria-hidden><User /></span>
+          <span className="pf-who"><b>{busy === 'signIn' ? 'Waiting for sign-in…' : 'Not signed in'}</b><span>{busy === 'signIn' ? 'Finish in your browser' : props.agentName}</span></span>
+          <button className="secondary sm" disabled={!id || busy !== null} onClick={() => void signIn()}>Sign in</button>
+        </div>
       ))
     }
     if (kind === 'apiKey') return keyField('API key')
@@ -540,7 +532,7 @@ export function AccountDialog(props: {
 
   return (
     <div className="dialog-backdrop" onKeyDown={(e) => { if (e.key === 'Escape') { e.stopPropagation(); props.onClose() } }}>
-      <div className={kinds.length > 1 && !editing ? 'pf-dialog wide' : 'pf-dialog'} role="dialog" aria-modal="true" aria-label={editing ? `Edit ${account.name}` : `New ${props.agentName} account`}>
+      <div className={kinds.length > 1 && !editing ? 'pf-dialog wide' : 'pf-dialog'} style={{ ['--pc' as string]: profile.color }} role="dialog" aria-modal="true" aria-label={editing ? `Edit ${account.name}` : `New ${props.agentName} account`}>
         <div className="pf-dhead">
           <label className="pf-titlefield" title="Name" onMouseDown={selectName}>
             <input ref={nameInput} value={name} placeholder="Name" aria-label="Account name" autoFocus={!editing}

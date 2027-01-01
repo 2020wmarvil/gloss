@@ -80,7 +80,7 @@ A profile is a data boundary: its own agents with their accounts, its own projec
 \`\`\`
 
 - \`id\`: lowercase letters, digits and hyphens, unique. Never change an existing profile's or account's id: sessions, folders and secrets are keyed by it.
-- \`color\`: \`#rrggbb\`. Gloss's swatches are #4f8ef7, #2fa36b, #e0a030, #d9534f, #9b6bdf and #8a867d.
+- \`color\`: \`#rrggbb\`. Any color works; Gloss's presets are #4f8ef7, #2fa36b, #e0a030, #e5484d, #9b6bdf, #e8508f, #14a3b8 and #f07a32.
 - \`agents\`: keyed by agent id (a built-in agent or a custom agent's \`custom:...\` id from \`customAgents\`). An agent that isn't in a profile can't start sessions there. Each agent has at least one account, and \`active\` names the one every session of that agent in the profile uses, from its next turn.
 - Account names are unique within a profile. Account ids are unique within a profile.
 - \`mcpServers\`: the profile's MCP servers, in the same format as the top-level \`mcpServers\`. The Default profile (id \`default\`) uses the top-level list unless it has its own.

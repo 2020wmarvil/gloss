@@ -76,7 +76,7 @@ export function profileSecondBrain(profile: Profile | undefined, global: string 
 
 /** The profile every install starts with, and the one existing projects and sessions belong to. */
 export const DEFAULT_PROFILE_ID = 'default'
-export const DEFAULT_PROFILE_COLOR = '#8a867d'
+export const DEFAULT_PROFILE_COLOR = '#4f8ef7'
 
 export const BUILT_IN_AGENTS = ['claude', 'codex', 'antigravity', 'opencode'] as const
 

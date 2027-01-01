@@ -1249,7 +1249,6 @@ button.profile-row:hover {
 
 .profile-submenu {
   left: 242px;
-  bottom: calc(100% + 4px);
   width: 230px;
   max-height: 60vh;
   overflow-y: auto;
@@ -8418,6 +8417,8 @@ button.pf-titlebtn svg {
 }
 
 .pf-title-input {
+  field-sizing: content;
+  min-width: 4ch;
   font: 600 22px/1.3 var(--font-ui);
   letter-spacing: -0.025em;
   color: var(--ink);
@@ -8426,8 +8427,8 @@ button.pf-titlebtn svg {
   margin-left: -2px;
   border-radius: var(--r-md);
   background: var(--sunken);
-  box-shadow: 0 0 0 2px var(--line-strong);
-  outline: none;
+  box-shadow: var(--sink), 0 0 0 1px var(--accent);
+  outline: 3px solid var(--focus);
   max-width: 300px;
 }
 
@@ -8460,37 +8461,176 @@ button.pf-titlebtn svg {
 
 .pf-colors {
   position: absolute;
-  top: calc(100% + 10px);
-  left: -6px;
-  display: flex;
-  gap: 8px;
-  padding: 10px;
-  background: var(--raised);
+  top: calc(100% + 12px);
+  left: -8px;
+  width: 252px;
+  padding: 14px;
+  background: var(--raised) var(--sheen);
+  border-radius: var(--r-lg);
+  box-shadow: var(--shadow-2), inset 0 0 0 1px var(--line), inset 0 1px 0 var(--edge);
+}
+
+button.pf-newbtn {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  margin-left: -4px;
+  padding: 0;
+  border: 0;
   border-radius: var(--r-md);
-  box-shadow: var(--shadow-2), inset 0 0 0 1px var(--line);
+  background: transparent;
+  color: var(--faint);
 }
 
-.pf-swatches {
+button.pf-newbtn:hover {
+  background: var(--hover);
+  color: var(--ink);
+}
+
+button.pf-newbtn svg {
+  width: 17px;
+  height: 17px;
+}
+
+/* The color picker (profile color and New profile): presets, a saturation/brightness square, hue, a code field. */
+.color-picker {
   display: flex;
-  gap: 8px;
+  flex-direction: column;
+  gap: 12px;
+  max-width: 224px;
 }
 
-button.pf-swatch {
-  width: 20px;
-  height: 20px;
+.color-swatches {
+  display: grid;
+  grid-template-columns: repeat(8, 1fr);
+  gap: 6px;
+}
+
+button.color-swatch {
+  aspect-ratio: 1;
+  width: 100%;
   padding: 0;
   border: 0;
   border-radius: 50%;
   background: var(--c);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.28), inset 0 0 0 1px rgba(0, 0, 0, 0.12);
+  transition: transform 120ms ease;
 }
 
-button.pf-swatch.on {
+button.color-swatch:hover {
+  transform: scale(1.1);
+}
+
+button.color-swatch.on {
   box-shadow: 0 0 0 2px var(--raised), 0 0 0 4px var(--c);
+}
+
+.color-area {
+  position: relative;
+  height: 128px;
+  border-radius: var(--r-md);
+  background: linear-gradient(to top, #000, transparent), linear-gradient(to right, #fff, var(--hue));
+  box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.18);
+  cursor: crosshair;
+  touch-action: none;
+}
+
+.color-area-knob {
+  position: absolute;
+  width: 14px;
+  height: 14px;
+  margin: -7px 0 0 -7px;
+  border-radius: 50%;
+  background: var(--c);
+  box-shadow: 0 0 0 2px #fff, 0 1px 4px rgba(0, 0, 0, 0.45);
+  pointer-events: none;
+}
+
+input.color-hue {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 100%;
+  height: 12px;
+  margin: 0;
+  border-radius: 6px;
+  background: linear-gradient(to right, #f00, #ff0 17%, #0f0 33%, #0ff 50%, #00f 67%, #f0f 83%, #f00);
+  box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.18);
+}
+
+input.color-hue::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: var(--c);
+  box-shadow: 0 0 0 2px #fff, 0 1px 4px rgba(0, 0, 0, 0.45);
+  cursor: pointer;
+}
+
+.color-code {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 32px;
+  padding: 0 10px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--r-md);
+  background: var(--surface);
+  box-shadow: var(--sink);
+}
+
+:root[data-theme='dark'] .color-code {
+  background: var(--sunken);
+}
+
+.color-code:focus-within {
+  border-color: var(--accent);
+  outline: 3px solid var(--focus);
+}
+
+.color-chip {
+  flex: none;
+  width: 14px;
+  height: 14px;
+  border-radius: 4px;
+  background: var(--c);
+  box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.15);
+}
+
+.color-code input {
+  flex: 1;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  box-shadow: none;
+  outline: none;
+  font: 500 var(--t-12) / 1 var(--font-mono);
+  color: var(--ink);
 }
 
 .pf-sec {
   display: flex;
   flex-direction: column;
+}
+
+.pf-addsec {
+  position: relative;
+}
+
+.pf-none {
+  margin: 0 0 -12px;
+  padding: 0 2px;
+  font-size: var(--t-13);
+  color: var(--muted);
+}
+
+.pf-addicon {
+  flex: none;
+  width: 15px;
+  height: 15px;
+  color: var(--accent);
 }
 
 .pf-sechead {
@@ -8593,19 +8733,6 @@ button.pf-row.pf-addrow:hover {
   color: var(--faint);
 }
 
-.pf-empty {
-  align-items: center;
-  text-align: center;
-  padding: 34px 20px;
-  gap: 12px;
-  overflow: visible;
-}
-
-.pf-empty > b {
-  font-size: var(--t-14);
-  font-weight: 500;
-}
-
 .pf-foot {
   display: flex;
   justify-content: flex-end;
@@ -8647,8 +8774,19 @@ button.pf-delete:disabled {
   flex-direction: column;
   overflow: hidden;
   border-radius: var(--r-lg);
-  background: var(--raised) var(--sheen);
+  /* The profile's color glows faintly from the top corner, so the sheet belongs to its profile. */
+  background:
+    radial-gradient(120% 70% at 0% 0%, color-mix(in srgb, var(--pc, var(--accent)) 11%, transparent), transparent 62%),
+    var(--sheen),
+    var(--raised);
   box-shadow: var(--shadow-3), inset 0 0 0 1px var(--line), inset 0 1px 0 var(--edge);
+}
+
+:root[data-theme='dark'] .pf-dialog {
+  background:
+    radial-gradient(110% 75% at 0% 0%, color-mix(in srgb, var(--pc, var(--accent)) 17%, transparent), transparent 60%),
+    linear-gradient(to bottom, #272622, #1e1d1a);
+  box-shadow: var(--shadow-3), inset 0 0 0 1px rgba(255, 255, 255, 0.07), inset 0 1px 0 rgba(255, 255, 255, 0.1);
 }
 
 .pf-dialog.wide {
@@ -8659,7 +8797,7 @@ button.pf-delete:disabled {
   display: flex;
   align-items: center;
   gap: 10px;
-  padding: 20px 22px 16px;
+  padding: 20px 22px 14px;
 }
 
 .pf-dhead h2 {
@@ -8700,6 +8838,7 @@ button.pf-delete:disabled {
   padding: 0;
   border: 0;
   background: none;
+  box-shadow: none;
   font: 600 16px/1.3 var(--font-ui);
   letter-spacing: -0.01em;
   color: var(--ink);
@@ -8724,11 +8863,11 @@ button.pf-delete:disabled {
   height: 22px;
   padding: 0 9px;
   border-radius: var(--r-pill);
-  background: var(--sunken);
-  box-shadow: var(--sink);
+  background: color-mix(in srgb, var(--ink) 5%, transparent);
+  box-shadow: inset 0 0 0 1px var(--line);
   font-size: var(--t-12);
   font-weight: 500;
-  color: var(--muted);
+  color: var(--ink-2);
   white-space: nowrap;
 }
 
@@ -8740,8 +8879,8 @@ button.pf-delete:disabled {
   display: grid;
   grid-template-columns: 172px 1fr;
   height: 262px;
-  border-top: 1px solid var(--line-strong);
-  border-bottom: 1px solid var(--line-strong);
+  border-top: 1px solid var(--line);
+  border-bottom: 1px solid var(--line);
 }
 
 .pf-rail {
@@ -8749,7 +8888,7 @@ button.pf-delete:disabled {
   flex-direction: column;
   gap: 2px;
   padding: 12px 10px 12px 12px;
-  border-right: 1px solid var(--line-strong);
+  border-right: 1px solid var(--line);
 }
 
 .pf-rail button {
@@ -8813,7 +8952,7 @@ button.pf-delete:disabled {
 }
 
 .pf-form.solo {
-  border-top: 1px solid var(--line-strong);
+  padding: 4px 22px 20px;
 }
 
 .pf-field label {
@@ -8893,7 +9032,19 @@ button.pf-add {
 }
 
 :root[data-theme='dark'] .pf-card {
-  background: color-mix(in srgb, var(--raised) 70%, #3a3833);
+  background: rgba(255, 255, 255, 0.045);
+  box-shadow: inset 0 0 0 1px var(--line), inset 0 1px 0 var(--edge);
+}
+
+.pf-av.empty {
+  color: var(--faint);
+  background: color-mix(in srgb, var(--ink) 7%, transparent);
+  box-shadow: inset 0 0 0 1px var(--line);
+}
+
+.pf-av.empty svg {
+  width: 14px;
+  height: 14px;
 }
 
 .pf-av {
@@ -8941,13 +9092,11 @@ button.pf-signbtn svg {
   align-items: center;
   justify-content: flex-end;
   gap: 8px;
-  padding: 16px 22px 20px;
-  background: color-mix(in srgb, var(--raised) 55%, var(--title-bar));
-  box-shadow: inset 0 1px 0 var(--edge);
+  padding: 14px 22px 20px;
 }
 
 .pf-form.solo + .pf-actions {
-  border-top: 1px solid var(--line-strong);
+  padding-top: 4px;
 }
 
 /* First run: the lockup above one button (SPEC → Profiles → First run). */
@@ -8967,7 +9116,7 @@ button.pf-signbtn svg {
 }
 
 .pf-actions.lined {
-  border-top: 1px solid var(--line-strong);
+  border-top: 1px solid var(--line);
 }
 
 /* A plugin's switch for the window's profile (SPEC → Profiles). */

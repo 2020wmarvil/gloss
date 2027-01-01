@@ -49,7 +49,7 @@ import { CustomAgentSupport } from './customAgents'
 import { Credentials, takeSecrets } from './credentials'
 import { Accounts, withAccountEnv } from './accounts'
 import { CurrentProfile, initialProfiles } from './profileSetup'
-import { activeAccount, DEFAULT_PROFILE_ID, parseRun, profileMcpServers, profilePlugins, profileSecondBrain, runId, type Profile } from '../shared/profiles'
+import { activeAccount, DEFAULT_PROFILE_COLOR, DEFAULT_PROFILE_ID, parseRun, profileMcpServers, profilePlugins, profileSecondBrain, runId, type Profile } from '../shared/profiles'
 import { PluginLibrary } from './plugins'
 import { PluginRefresh } from './pluginRefresh'
 import { AgentAvailability } from './agentAvailability'
@@ -86,6 +86,9 @@ async function applyAccountChanges(): Promise<void> {
     if (!sessions || await sessions.restartIdleAgent(run, true)) pendingRuns.delete(run)
   }
 }
+
+/** The grey early builds gave Default, replaced by the default color at startup. */
+const RETIRED_GRAY = '#8a867d'
 
 /** The profiles in settings; Default alone until Gloss has written them. */
 function profileList(): Profile[] {
@@ -1673,6 +1676,13 @@ app.whenReady().then(async () => {
       settingsFile.update({ global: { profiles } })
     } catch (err) {
       console.error('[gloss] could not write the first profiles to settings.json', err)
+    }
+  } else if (settingsFile.state().global.profiles?.some((p) => p.color.toLowerCase() === RETIRED_GRAY)) {
+    // Early builds gave Default a grey that is no longer offered; it gets the default color instead.
+    try {
+      settingsFile.update({ global: { profiles: settingsFile.state().global.profiles!.map((p) => p.color.toLowerCase() === RETIRED_GRAY ? { ...p, color: DEFAULT_PROFILE_COLOR } : p) } })
+    } catch (err) {
+      console.error('[gloss] could not recolor a profile in settings.json', err)
     }
   }
   profilesService.writeStatus()

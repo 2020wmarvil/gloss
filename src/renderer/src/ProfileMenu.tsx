@@ -44,7 +44,14 @@ export function ProfileRow(props: {
   const [open, setOpen] = useState(false)
   /** The agent whose accounts show beside the menu. */
   const [agent, setAgent] = useState<string | null>(null)
+  /** Where the accounts menu sits: level with its agent's row. */
+  const [subTop, setSubTop] = useState(0)
   const root = useRef<HTMLDivElement>(null)
+  const showAccounts = (id: string, row: HTMLElement): void => {
+    const wrap = root.current?.getBoundingClientRect()
+    if (wrap) setSubTop(row.getBoundingClientRect().top - wrap.top - 6)
+    setAgent(id)
+  }
   const current = state.profiles.find((p) => p.id === state.current) ?? state.profiles[0]
 
   useEffect(() => {
@@ -115,8 +122,8 @@ export function ProfileRow(props: {
               aria-haspopup="menu"
               aria-expanded={agent === id}
               className={agent === id ? 'profile-item agent-row hov' : 'profile-item agent-row'}
-              onMouseEnter={() => setAgent(id)}
-              onClick={() => setAgent((a) => (a === id ? null : id))}
+              onMouseEnter={(e) => showAccounts(id, e.currentTarget)}
+              onClick={(e) => { if (agent === id) setAgent(null); else showAccounts(id, e.currentTarget) }}
             >
               <span className="profile-item-name">{props.agentName(id)}</span>
               <span className="profile-item-right">{active(id)?.name ?? ''}</span>
@@ -139,7 +146,7 @@ export function ProfileRow(props: {
         </div>
       )}
       {open && agent && (
-        <div className="menu profile-submenu" role="menu" aria-label={`${props.agentName(agent)} accounts`}>
+        <div className="menu profile-submenu" role="menu" aria-label={`${props.agentName(agent)} accounts`} style={{ top: subTop }}>
           {accounts.map((a) => {
             const on = a.id === current.agents[agent].active
             return (
