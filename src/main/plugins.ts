@@ -282,7 +282,7 @@ export class PluginLibrary {
     return { directory: this.directory, plugins: builtin ? [builtin, ...plugins] : plugins, connections, errors }
   }
 
-  /** The agents a new plugin is on for: every agent that can take one (a custom profile needs its skill directory). */
+  /** The agents a new plugin is on for: every agent that can take one (a custom agent needs its skill directory). */
   private defaultAgents(): string[] {
     return this.options.agents().filter(a => !a.id.startsWith('custom:') || !!this.state.customDirectories[a.id]).map(a => a.id)
   }
@@ -681,13 +681,21 @@ export class PluginLibrary {
     const next = { ...content, ...(Object.keys(merged).length ? { hooks: merged } : {}), ...(Object.keys(roles).length ? { agents: { ...(object(content.agents) ? content.agents : {}), ...roles } } : {}) }
     return { env: JSON.stringify(next), hooks: Object.keys(hooks).length > 0 }
   }
-  configureAgent(config: AgentConfig): AgentConfig {
+  /**
+   * `allowed`: the plugins on in the process's profile (SPEC → Profiles), null for all. Claude Code
+   * gets each plugin by its own path, so it gets exactly those. The other agents read one shared
+   * folder of every plugin on for them, so in a profile without all of those they get none.
+   */
+  configureAgent(config: AgentConfig, allowed: string[] | null = null): AgentConfig {
     // Rewritten on every start, so a hand edit to the generated skill never reaches a session.
     this.deliverBuiltin()
     const builtin = this.hasBuiltin(config.id)
     const sources = this.stateProblem ? [] : this.sources()
-    const enabled = this.deliverable(config.id, sources)
-    if (isPartAgent(config.id)) this.generateParts(config.id, enabled)
+    const all = this.deliverable(config.id, sources)
+    if (isPartAgent(config.id)) this.generateParts(config.id, all)
+    const enabled = allowed === null ? all
+      : config.id === 'claude' ? all.filter(p => allowed.includes(p.id))
+        : all.every(p => allowed.includes(p.id)) ? all : []
     if (config.id === 'opencode') {
       if (!enabled.length && !builtin) return config
       const raw = config.env?.OPENCODE_CONFIG_CONTENT ?? process.env.OPENCODE_CONFIG_CONTENT ?? '{}'
@@ -751,7 +759,7 @@ export class PluginLibrary {
           // Hooks from Gloss's own configuration don't depend on a project; any folder lists them.
           const listed = await conn.extRequest('_codex/hooks/list', { cwd: homedir() })
           const hooks = object(listed) && Array.isArray(listed.hooks) ? listed.hooks as CodexHook[] : []
-          return this.trustCodexHooks(hooks) ? this.configureAgent(config) : undefined
+          return this.trustCodexHooks(hooks) ? this.configureAgent(config, allowed) : undefined
         }
       } : {}),
       sessionMeta: instructions => {

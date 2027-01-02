@@ -4,22 +4,24 @@ import { COMMANDS, bindingFor, bindingProblem, defaultBinding, type Bindings } f
 // one section at a time on the right, each a card of rows with one control each.
 import { useEffect, useState } from 'react'
 import type { SettingsPatch, SettingsState, UpdateState } from '@shared/ipc'
-import type { Project } from '@shared/types'
+import type { AgentInfo, Project } from '@shared/types'
+import { DEFAULT_PROFILE_ID, profileMcpServers, profileSecondBrain, type Profile, type ProfilesState } from '@shared/profiles'
+import { ProfilesSettings } from './ProfilesSettings'
 import { folderName, sameFolder } from '@shared/paths'
 import { forgetChime, playChime } from './chime'
 import { SETTING_FIELDS, projectSettings, type ProjectSettings, type GlobalSettings, type SettingField } from '@shared/settings'
 import { errorText } from './errors'
 import { McpSettings } from './McpSettings'
 import { OpenCodeSettings } from './OpenCodeSettings'
-import { AgentProfileSettings } from './AgentProfileSettings'
+import { CustomAgentSettings } from './CustomAgentSettings'
 import { Segmented, Select, Switch } from './Select'
 import { EditorSetting } from './EditorSetting'
 import { ShortcutSetting } from './ShortcutSetting'
 import { PhoneSettings } from './PhoneSettings'
 import { UpdateSettings } from './UpdateSettings'
-import { ExternalLink, Folder, FolderOpen, Keyboard, Play, Server, SlidersVertical, Smartphone, Terminal } from 'lucide-react'
+import { ExternalLink, Folder, FolderOpen, Keyboard, Play, Server, SlidersVertical, Smartphone, Terminal, Users } from 'lucide-react'
 
-export type SettingsSection = 'general' | 'mcp' | 'agents' | 'phone' | 'project' | 'shortcuts'
+export type SettingsSection = 'general' | 'profiles' | 'mcp' | 'agents' | 'phone' | 'project' | 'shortcuts'
 
 /**
  * General's settings by group, in order, after the Gloss card (version and updates).
@@ -47,12 +49,18 @@ type Props = {
   onUpdate(patch: SettingsPatch): Promise<void>
   onOpenFile(): Promise<string | null>
   onClose(): void
+  /** Settings > Profiles (SPEC → Profiles); null while the profiles load. */
+  profiles?: ProfilesState | null
+  onProfiles?(state: ProfilesState): void
+  /** Profiles opens with the Add an agent menu open (first run). */
+  addAgent?: boolean
+  agents?: AgentInfo[]
 }
 
 /** What applies to the Chats project (SPEC → Chats): no version control or worktrees. */
 const CHATS_FIELDS = new Set(['permissionMode', 'obsidianVault'])
 
-export function SettingsScreen({ state, updates, projectPath, projects, onUpdate, onOpenFile, onClose, initialSection }: Props): React.JSX.Element {
+export function SettingsScreen({ state, updates, projectPath, projects, onUpdate, onOpenFile, onClose, initialSection, profiles, onProfiles, addAgent, agents }: Props): React.JSX.Element {
   const [saveError, setSaveError] = useState<string | null>(null)
   const [openError, setOpenError] = useState<string | null>(null)
 
@@ -94,15 +102,33 @@ export function SettingsScreen({ state, updates, projectPath, projects, onUpdate
     if (settingsProjectPath && versionControl === 'perforce') void window.gloss.git.status(settingsProjectPath).then((status) => { if (active) setWorkspaceDetails(status ? `${status.branch}\n${status.tooltip ?? ''}` : null) }).catch((error: unknown) => { if (active) setWorkspaceDetails(errorText(error)) })
     return () => { active = false }
   }, [settingsProjectPath, versionControl])
+  // The window's profile owns its MCP servers and Chats vault (SPEC → Profiles); Default's are the top-level ones.
+  const profile = state.global.profiles?.find((p) => p.id === profiles?.current)
+  const ownVault = !!profile && (profile.id !== DEFAULT_PROFILE_ID || profile.secondBrain !== undefined)
+  const patchProfile = (values: Partial<Profile>): SettingsPatch =>
+    ({ global: { profiles: (state.global.profiles ?? []).map((p) => (p.id === profile?.id ? { ...p, ...values } : p)) } })
   const globalFields = (keys?: readonly string[]): React.JSX.Element[] =>
     SETTING_FIELDS.filter((f) => f.scope === 'global' && !f.hidden && (!keys || keys.includes(f.key))).map((f) => (
       <Field
         key={f.key}
         field={f}
-        value={state.global[f.key as keyof GlobalSettings]}
-        onChange={(value) => void update({ global: { [f.key]: value } })}
+        value={f.key === 'secondBrain' && ownVault ? profileSecondBrain(profile, undefined) : state.global[f.key as keyof GlobalSettings]}
+        onChange={(value) => void update(f.key === 'secondBrain' && ownVault ? patchProfile({ secondBrain: String(value) }) : { global: { [f.key]: value } })}
       />
     ))
+  // A profile's MCP servers (SPEC → Profiles): Default's are the top-level list unless it has its own.
+  const mcpSection = (p: Profile | undefined): React.JSX.Element => {
+    const own = !!p && (p.id !== DEFAULT_PROFILE_ID || p.mcpServers !== undefined)
+    return (
+      <McpSettings key={p?.id ?? 'global'} servers={profileMcpServers(p, state.global.mcpServers)}
+        hasLegacy={Object.values(state.projects).some((x) => (x.mcpServers?.length ?? 0) > 0)}
+        onSave={async (mcpServers) => {
+          await onUpdate(own && p
+            ? { global: { profiles: (state.global.profiles ?? []).map((x) => (x.id === p.id ? { ...x, mcpServers } : x)) } }
+            : { global: { mcpServers } })
+        }} />
+    )
+  }
   const nav = (id: SettingsSection, icon: React.JSX.Element, label: string, path?: string): React.JSX.Element => (
     <button key={path ?? id} title={path} className={section === id && (!path || path === settingsProjectPath) ? 'settings-nav-item on' : 'settings-nav-item'}
       aria-current={section === id && (!path || path === settingsProjectPath) ? 'page' : undefined}
@@ -117,8 +143,9 @@ export function SettingsScreen({ state, updates, projectPath, projects, onUpdate
       <nav className="settings-nav" aria-label="Settings sections">
         <h1>Settings</h1>
         {nav('general', <SlidersVertical />, 'General')}
+        {profiles && nav('profiles', <Users />, 'Profiles')}
         {nav('shortcuts', <Keyboard />, 'Keyboard shortcuts')}
-        {nav('mcp', <Server />, 'MCP servers')}
+        {!profiles && nav('mcp', <Server />, 'MCP servers')}
         {nav('agents', <Terminal />, 'Agents')}
         {nav('phone', <Smartphone />, 'Phone')}
         {projectFields.length > 0 && (
@@ -169,22 +196,29 @@ export function SettingsScreen({ state, updates, projectPath, projects, onUpdate
             })()}
           </section>
         )}
-        {section === 'mcp' && (
+        {(section === 'profiles' || section === 'mcp') && profiles && (
+          <section aria-label="Profiles">
+            <ProfilesSettings state={profiles} agents={agents ?? []} addAgent={addAgent}
+              customAgents={(state.global.customAgents ?? []).map((a) => ({ id: a.id, name: a.name }))}
+              onChange={(next) => onProfiles?.(next)}
+              mcp={(shown) => mcpSection(state.global.profiles?.find((p) => p.id === shown.id) ?? shown)} />
+          </section>
+        )}
+        {/* Before the profiles load, the servers have a page of their own. */}
+        {section === 'mcp' && !profiles && (
           <section aria-labelledby="settings-mcp">
             <h2 id="settings-mcp">MCP servers</h2>
-            <McpSettings servers={state.global.mcpServers}
-              hasLegacy={Object.values(state.projects).some((p) => (p.mcpServers?.length ?? 0) > 0)}
-              onSave={async (mcpServers) => { await onUpdate({ global: { mcpServers } }) }} />
+            {mcpSection(profile)}
           </section>
         )}
         {section === 'agents' && (
           <section className="agents-settings" aria-labelledby="settings-agents">
             <h2 id="settings-agents">Agents</h2>
-            <p className="lede">Claude Code, Codex and Antigravity are built in. Add other agents below.</p>
+            <p className="lede">Claude Code, Codex and Antigravity are built in. Define custom agents below; a profile picks which agents it uses, with which accounts.</p>
             <OpenCodeSettings executable={state.global.opencodeExecutable ?? ''}
               onSave={async (opencodeExecutable) => { await onUpdate({ global: { opencodeExecutable } }) }} />
-            <AgentProfileSettings profiles={state.global.agentProfiles ?? []} defaultAgent={state.global.defaultAgent}
-              onSave={async (agentProfiles, resetDefault) => { await onUpdate({ global: { agentProfiles, ...(resetDefault ? { defaultAgent: 'claude' } : {}) } }) }} />
+            <CustomAgentSettings agents={state.global.customAgents ?? []} defaultAgent={state.global.defaultAgent}
+              onSave={async (customAgents, resetDefault) => { await onUpdate({ global: { customAgents, ...(resetDefault ? { defaultAgent: 'claude' } : {}) } }) }} />
           </section>
         )}
         {section === 'phone' && (

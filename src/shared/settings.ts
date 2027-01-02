@@ -43,7 +43,9 @@ export const EDITOR_PRESETS = [
 
 export type GlobalSettings = {
   defaultAgent: string
-  agentProfiles?: import('./agentProfiles').AgentProfile[]
+  customAgents?: import('./customAgents').CustomAgent[]
+  /** Profiles: data boundaries, each with its agents and their accounts (SPEC → Profiles). Gloss writes Default on first start. */
+  profiles?: import('./profiles').Profile[]
   /** Empty or omitted discovers an installed native OpenCode executable. */
   opencodeExecutable?: string
   /** Check for and download Gloss updates in the background (SPEC → Shipping). Omitted means on. */
@@ -91,7 +93,7 @@ export type GlobalSettings = {
   autoContinueAtUsageLimit?: boolean
   /** Where new projects and GitHub clones go; empty or omitted for the Desktop folder. */
   projectsFolder?: string
-  /** The Obsidian vault Chats work in (SPEC → Chats); empty or omitted for Documents\Second Brain. */
+  /** The Obsidian vault Chats work in (SPEC → Chats); empty or omitted for Documents\Chats (an existing Documents\Second Brain is kept). */
   secondBrain?: string
 }
 
@@ -116,7 +118,7 @@ export type ProjectSettings = {
 export type SettingField = {
   key: string
   scope: 'global' | 'project'
-  type: 'boolean' | 'enum' | 'string' | 'mcp' | 'profiles' | 'agent' | 'shortcut' | 'port' | 'bindings' | 'percent'
+  type: 'boolean' | 'enum' | 'string' | 'mcp' | 'customAgents' | 'profiles' | 'agent' | 'shortcut' | 'port' | 'bindings' | 'percent'
   label: string
   description: string
   /** For enum fields: the allowed values and how the screen labels them. */
@@ -139,8 +141,12 @@ export const SETTING_FIELDS: readonly SettingField[] = [
   { key: 'versionControl', scope: 'project', type: 'enum', label: 'Version control', description: 'Used for new reviews and project controls. Existing reviews keep their provider.', options: [{ value: 'git', label: 'Git' }, { value: 'perforce', label: 'Perforce' }] },
   { key: 'shortcuts', scope: 'global', type: 'bindings', label: 'Keyboard shortcuts', description: 'Changed command bindings; empty disables a command.', hidden: true },
   {
-    key: 'agentProfiles', scope: 'global', type: 'profiles', label: 'Custom ACP agents',
+    key: 'customAgents', scope: 'global', type: 'customAgents', label: 'Custom ACP agents',
     description: 'Launch settings for custom ACP agents.', hidden: true
+  },
+  {
+    key: 'profiles', scope: 'global', type: 'profiles', label: 'Profiles',
+    description: 'Profiles keep work apart: each has its own agents, accounts and projects. Secrets go in credentials.json, never here.', hidden: true
   },
   {
     key: 'opencodeExecutable', scope: 'global', type: 'string', label: 'OpenCode executable',
@@ -327,9 +333,9 @@ export const SETTING_FIELDS: readonly SettingField[] = [
     placeholder: 'Desktop folder', folder: true
   },
   {
-    key: 'secondBrain', scope: 'global', type: 'string', label: 'Second brain',
-    description: 'The Obsidian vault folder Chats work in.',
-    placeholder: 'Documents\\Second Brain', folder: true
+    key: 'secondBrain', scope: 'global', type: 'string', label: 'Chats folder',
+    description: 'The folder (an Obsidian vault) Chats work in.',
+    placeholder: 'Documents\\Chats', folder: true
   },
   {
     key: 'phoneAccess', scope: 'global', type: 'boolean', label: 'Allow phones to connect',

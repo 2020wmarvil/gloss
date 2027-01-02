@@ -21,8 +21,115 @@ type Context = {
 export type BuiltinSkill = { claude: string; flat: string; render(context: Context, name: string): string }
 export const BUILTIN_SKILLS: BuiltinSkill[] = [
   { claude: 'new-plugin', flat: 'gloss-new-plugin', render: (context, name) => newPluginSkill(context, name) },
-  { claude: 'doctor', flat: 'gloss-doctor', render: (context, name) => doctorSkill(context, name) }
+  { claude: 'doctor', flat: 'gloss-doctor', render: (context, name) => doctorSkill(context, name) },
+  { claude: 'settings', flat: 'gloss-settings', render: (context, name) => settingsSkill(context, name) }
 ]
+
+/**
+ * SKILL.md for the settings skill (SPEC → Profiles → Agent setup): how to read and change all of
+ * settings.json, with profiles and accounts as its largest part. Plugins stay with new-plugin.
+ */
+function settingsSkill({ settings, runtime, agents }: Context, name: string): string {
+  const dataDir = dirname(settings)
+  const sep = settings.includes('\\') ? '\\' : '/'
+  const ids = agents.map(a => `\`${a.id}\` (${a.name})`).join(', ')
+  return `---
+name: ${name}
+description: "Read or change the user's Gloss settings: profiles, agents and their accounts (subscriptions, API keys, Bedrock, Vertex, Foundry, Azure OpenAI, model gateways, proxies), MCP servers, the Chats vault, permissions, editor, theme and the rest of settings.json. Use when the user asks to set up or change anything in Gloss's settings, a profile, or an account."
+---
+
+# Gloss settings
+
+Everything Gloss's settings screens change is in files you can edit. Gloss watches them: a change shows up at once, and a change it rejects leaves the last good settings in use and shows the problem on the Settings screen.
+
+- Settings: \`${settings}\` (its JSON Schema, \`settings.schema.json\`, is next to it; read it for every field and its allowed values)
+- Secrets: \`${dataDir}${sep}credentials.json\`
+- Account status (written by Gloss, read only): \`${runtime}${sep}profiles.json\`
+- Agents: ${ids}
+
+## Rules
+
+1. **Read before you write.** Load settings.json, change only what the user asked for, and keep everything else (including \`$schema\`) as it is. Write valid JSON with two-space indentation.
+2. **settings.json may be pushed to git.** The user may keep it in a git repository. Never put a key, token or password in it. Secrets go in credentials.json (below). If you find one in settings.json, Gloss moves it out on load; still tell the user it was there.
+3. **Ask before writing a secret.** Prefer references: an account can read its key from an environment variable (\`keyEnv\`), an AWS profile (\`awsProfile\`) or the gcloud login, so nothing secret is copied. If the user wants a value stored, ask first, and say it is kept in plain text in credentials.json, readable by programs running as them.
+4. **Plugins are not here.** Use the \`gloss:new-plugin\` skill (\`gloss-new-plugin\` outside Claude Code) for plugins. A profile only lists which plugins are on in it (\`plugins\`).
+5. **Check your work.** After a change, read settings.json back. For accounts, read the status file: it says whether each account is signed in or has its key, and where its folder is.
+
+## Profiles
+
+A profile is a data boundary: its own agents with their accounts, its own projects, plugins, MCP servers and Chats. Nothing crosses between profiles. \`profiles\` in settings.json is a list; there is always at least one. Each profile:
+
+\`\`\`json
+{
+  "id": "work",
+  "name": "Work",
+  "color": "#4f8ef7",
+  "agents": {
+    "claude": {
+      "active": "work-max",
+      "accounts": [
+        { "id": "work-max", "name": "Work Max", "kind": "subscription" },
+        { "id": "console", "name": "Console", "kind": "apiKey" }
+      ]
+    }
+  },
+  "mcpServers": [],
+  "plugins": [],
+  "secondBrain": ""
+}
+\`\`\`
+
+- \`id\`: lowercase letters, digits and hyphens, unique. Never change an existing profile's or account's id: sessions, folders and secrets are keyed by it.
+- \`color\`: \`#rrggbb\`. Any color works; Gloss's presets are #4f8ef7, #2fa36b, #e0a030, #e5484d, #9b6bdf, #e8508f, #14a3b8 and #f07a32.
+- \`agents\`: keyed by agent id (a built-in agent or a custom agent's \`custom:...\` id from \`customAgents\`). An agent that isn't in a profile can't start sessions there. Each agent has at least one account, and \`active\` names the one every session of that agent in the profile uses, from its next turn.
+- Account names are unique within a profile. Account ids are unique within a profile.
+- \`mcpServers\`: the profile's MCP servers, in the same format as the top-level \`mcpServers\`. The Default profile (id \`default\`) uses the top-level list unless it has its own.
+- \`plugins\`: ids of the library plugins on in this profile. Default has every plugin unless it has this list; other profiles start with none.
+- \`secondBrain\`: the profile's Chats vault folder. Default uses the top-level \`secondBrain\` unless it has its own. Empty uses Gloss's own folder in Documents.
+- Deleting a profile deletes its sessions, accounts, logins and secrets. Don't do it by editing the file: ask the user to use Settings > Profiles > Delete profile.
+
+### Account kinds
+
+Which kinds an agent takes: Claude Code and Codex all four; Antigravity and OpenCode \`env\` and \`cloud\`; custom agents \`env\` only.
+
+- \`subscription\`: the agent's own login (Claude Pro, Max, Team; a ChatGPT plan). Gloss keeps nothing secret. Each account has its own config folder (\`CLAUDE_CONFIG_DIR\` or \`CODEX_HOME\`) under \`${dataDir}${sep}profiles\`, whose history is shared with the profile's other accounts of that agent. \`native: true\` marks the one account that uses the agent's own folder (\`~/.claude\`, \`~/.codex\`); only Default of an upgraded install has it. Never set it on a new account.
+- \`apiKey\`: an Anthropic Console or OpenAI Platform key, billed per token. The key is in credentials.json, or \`"keyEnv": "NAME"\` reads it from a variable in Gloss's environment.
+- \`cloud\`: \`"provider"\` is \`bedrock\`, \`vertex\` or \`foundry\` for Claude Code; \`bedrock\`, \`vertex\` or \`azure\` for Codex and OpenCode; \`bedrock\`, \`azure\` or \`gateway\` for Antigravity. Antigravity and OpenCode reach open-weight models this way (GLM, DeepSeek, Kimi, Qwen).
+  - Bedrock: \`region\`, and either \`awsProfile\` (a profile in \`~/.aws\`, preferred) or a Bedrock API key in credentials.json (or \`keyEnv\`).
+  - Vertex: \`region\` and \`project\`; credentials come from the gcloud login on this computer (\`gcloud auth application-default login\`). For Codex the region is Vertex's location, usually \`global\`.
+  - Foundry (Claude Code): \`resource\` (the Azure resource name), and optionally a key in credentials.json or \`keyEnv\`; without one, Azure's default credentials are used.
+  - Azure OpenAI (Codex): \`resource\` (the resource name, or its \`https://\` endpoint), \`deployment\` (the deployment Codex uses as its model), and a key in credentials.json or \`keyEnv\` (Codex can't sign in with Entra ID).
+  - Antigravity: every cloud account needs \`"models"\`, the model ids to offer (Bedrock ids like \`zai.glm-5\`, \`deepseek.v3.2\`; Azure deployment names); the first also runs its subagents and titles. Bedrock takes \`region\` and a Bedrock API key (no AWS profile: it goes through Bedrock's OpenAI-compatible endpoint). Azure takes \`resource\` and a key. \`gateway\` is any OpenAI-compatible Chat Completions server: \`url\` (https, or http on this computer) and a key.
+  - OpenCode: the same fields as Codex except Azure has no \`deployment\` and instead needs \`"models"\`, the deployment names, the first being the default and naming conversations. Bedrock and Vertex take no \`models\`: OpenCode knows their models, and its picker shows only that cloud's. On Bedrock OpenCode names conversations with Claude Haiku, which the AWS account may not have.
+  - A Codex conversation stays on the provider it started on: after switching a profile's Codex account to another provider, older conversations can't continue until it is switched back.
+- \`env\`: environment variables for the agent, such as a proxy (\`ANTHROPIC_BASE_URL\` and \`ANTHROPIC_AUTH_TOKEN\`, or \`OPENAI_BASE_URL\` and \`OPENAI_API_KEY\`). \`"variables"\` lists the names; every value is in credentials.json. This is the only kind custom agents take; a custom agent's definition keeps launch settings that are the same in every profile, and the account's variables win over the definition's when both set one.
+
+### credentials.json
+
+\`\`\`json
+{
+  "profiles": {
+    "work": {
+      "console": { "key": "sk-ant-..." },
+      "proxy": { "variables": { "ANTHROPIC_BASE_URL": "https://llm.example", "ANTHROPIC_AUTH_TOKEN": "..." } }
+    }
+  }
+}
+\`\`\`
+
+Keyed by profile id, then account id. Keep the file's other entries as they are. Never print a secret back to the user or into a log.
+
+### Signing in a subscription
+
+1. Add the account to settings.json. Gloss creates its folder and the status file shows it signed out, with its \`folder\`.
+2. Tell the user to click the account in Settings > Profiles and choose **Sign in…**, which runs the agent's own sign-in in a terminal for that folder. Or run it yourself in a terminal the user can see: Claude Code with \`CLAUDE_CONFIG_DIR\` set to the folder, \`claude auth login --claudeai\`; Codex with \`CODEX_HOME\` set to the folder, \`codex login\`. The user finishes the browser step; you can't.
+3. Read the status file again: \`signedIn\` turns true and \`who\` names the account.
+
+## The rest of settings.json
+
+Read the schema for the full list. The common ones: \`defaultAgent\`, \`theme\` (\`system\`, \`light\`, \`dark\`), \`permissionMode\` (\`bypass\` or \`agent\`), \`externalEditor\` (a command with \`{file}\` and \`{line}\`), \`projectsFolder\`, \`secondBrain\`, \`mcpServers\` (Default's MCP servers: stdio \`{ name, command, args, env: [{ name, value }] }\` or \`{ type: "http" | "sse", name, url, headers: [{ name, value }] }\`), \`customAgents\` (custom agents: how to launch them; no account settings there), \`shortcuts\`, \`captureShortcut\`, the sound settings, \`phoneAccess\` and \`phonePort\`. Per-project settings are under \`projects\`, keyed by folder path.
+`
+}
 
 /** SKILL.md for the new-plugin skill, with this machine's paths and agents filled in. */
 function newPluginSkill({ library, settings, agents, defaultAgents }: Context, name: string): string {

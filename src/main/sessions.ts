@@ -70,6 +70,7 @@ import { runComposerShell } from './composerShell'
 import { withoutWorktreeNote, worktreeNote } from '../shared/worktree'
 import { currentBranch, defaultBranch, mergeBase, pullRequestBase, readReviewDiff, readReviewFile, reviewCommits, workingFilePath } from './review'
 import { AUTO_CONTINUE_AGENTS, CONTINUE_AT_USAGE_LIMIT_PROMPT, DEFAULT_RESUME_BUFFER_MS, resolveUsageLimitFailure } from './usageLimit'
+import { DEFAULT_PROFILE_ID, parseRun, projectConflictMessage, runId } from '../shared/profiles'
 
 /** Instructions added to Gloss's own for a kind of session (SPEC → Agent instructions). */
 type InstructionKind = 'review' | 'chat'
@@ -88,7 +89,8 @@ export type SessionManagerDeps = {
   withCli?(config: AgentConfig, env: NodeJS.ProcessEnv): Promise<{ config: AgentConfig; env: NodeJS.ProcessEnv }>
   runInTerminal: TerminalRunner
   now?(): number
-  mcpServers?(cwd: string): McpServer[]
+  /** `profile`: the session's profile, whose servers it gets (SPEC → Profiles). */
+  mcpServers?(cwd: string, profile: string): McpServer[]
   /** Variables that let a session's stdio MCP servers ask the user through Gloss (see McpAskChannel). */
   mcpAskEnv?(sessionId: string): { name: string; value: string }[]
   /** The permission mode new sessions in `cwd` start in (SPEC → Permission modes); bypass by default. */
@@ -98,7 +100,7 @@ export type SessionManagerDeps = {
   versionControl?(cwd: string): 'git' | 'perforce'
   perforce?: ReviewPerforce
   /** Forks a Claude Code session before a user message (see forkClaude); the Agent SDK by default. */
-  forkClaude?(acpSessionId: string, cwd: string, targetUuid: string): Promise<string | null>
+  forkClaude?(acpSessionId: string, cwd: string, targetUuid: string, configDir?: string): Promise<string | null>
   /** Git for worktrees; the real one by default. */
   worktreeGit?: WorktreeGit
   /** Where new worktrees go, under a folder per repository; `~/.gloss/worktrees` by default. */
@@ -117,8 +119,13 @@ export type SessionManagerDeps = {
   chats?: { root: string; vault(): string | null; prepare?(vault: string): void }
   /** Whether to automatically wait and continue when a supported agent hits a usage limit with a known reset time. */
   autoContinueAtUsageLimit?(): boolean
+  /** The main window's profile, which new sessions and projects go in (SPEC → Profiles); Default when omitted. */
+  currentProfile?(): string
+  /** Whether the profile of a process (see runId) has its agent; every agent when omitted. */
+  hasAgent?(run: string): boolean
   /** Promptless plan-usage lookup (Claude /usage or Codex rateLimits/read) to find reset timestamps. */
-  planUsage?(agentId: string, cwd: string): Promise<PlanUsage | null>
+  /** `run`: the agent process (see runId), whose account's limits these are. */
+  planUsage?(run: string, cwd: string): Promise<PlanUsage | null>
   /** Buffer past a reported usage-limit reset timestamp before auto-continuing (tests may set 0). */
   resumeBufferMs?: number
 }
@@ -332,6 +339,13 @@ export class SignInCancelledError extends Error {
   }
 }
 
+/** The folder is already a project of another profile (SPEC → Profiles); the window can switch to it. */
+export class ProjectInOtherProfileError extends Error {
+  constructor(readonly profile: string, readonly path: string) {
+    super(projectConflictMessage(profile, path))
+  }
+}
+
 /** The agent no longer has the session (it was deleted outside Gloss), so Gloss deleted it too. */
 export class SessionGoneError extends Error {
   constructor() {
@@ -440,8 +454,8 @@ export class SessionManager {
     let rt = this.runtimes.get(sessionId)
     if (!rt) {
       rt = { loading: false, queue: { items: [], paused: false }, live: emptyLive(), requests: new Map(), jobs: new Map() }
-      const agentId = this.deps.store.getSession(sessionId)?.agentId
-      if (agentId) rt.live.rateLimits = this.slot(agentId).rateLimits
+      const session = this.deps.store.getSession(sessionId)
+      if (session) rt.live.rateLimits = this.slot(this.run(session)).rateLimits
       this.runtimes.set(sessionId, rt)
     }
     return rt
@@ -454,6 +468,22 @@ export class SessionManager {
       this.agents.set(agentId, slot)
     }
     return slot
+  }
+
+  /** The agent process a session runs in: its agent's, in its profile (SPEC → Profiles). */
+  private run(session: Pick<Session, 'agentId' | 'profile'>): string {
+    return runId(session.agentId, session.profile)
+  }
+
+  /** The process of a stored session, if it exists. */
+  private runOf(sessionId: string): string | undefined {
+    const session = this.deps.store.getSession(sessionId)
+    return session ? this.run(session) : undefined
+  }
+
+  /** The profile new sessions and projects go in: the main window's. */
+  private currentProfile(): string {
+    return this.deps.currentProfile?.() ?? DEFAULT_PROFILE_ID
   }
 
   private session(id: string): Session {
@@ -480,7 +510,8 @@ export class SessionManager {
         }
         if (!next) return conn
         conn.dispose()
-        return this.deps.connect({ ...next, afterStart: undefined }, this.deps.agentEnv(next), handlers)
+        const again = { ...next, profile: config.profile, afterStart: undefined }
+        return this.deps.connect(again, this.deps.agentEnv(again), handlers)
       })
       slot.connection = pending
       pending.then(
@@ -555,7 +586,9 @@ export class SessionManager {
    */
   private mcpServers(sessionId: string, cwd: string, incognito = false): McpServer[] {
     if (incognito) return []
-    const servers = this.deps.mcpServers?.(cwd) ?? []
+    const known = this.deps.store.getSession(sessionId)
+    const profile = known ? known.profile ?? DEFAULT_PROFILE_ID : this.currentProfile()
+    const servers = this.deps.mcpServers?.(cwd, profile) ?? []
     const ask = this.deps.mcpAskEnv?.(sessionId) ?? []
     if (!ask.length) return servers
     const names = new Set(ask.map((v) => v.name))
@@ -622,7 +655,7 @@ export class SessionManager {
     slot.rateLimitTimer = undefined
     slot.rateLimits = limits.filter((l) => l.resetsAt === undefined || l.resetsAt > this.now())
     for (const id of this.runtimes.keys()) {
-      if (this.deps.store.getSession(id)?.agentId === agentId) this.setLive(id, { rateLimits: slot.rateLimits })
+      if (this.runOf(id) === agentId) this.setLive(id, { rateLimits: slot.rateLimits })
     }
     this.deps.emit({ type: 'rateLimits', agentId, limits: slot.rateLimits })
     const resets = slot.rateLimits.flatMap((l) => (l.resetsAt === undefined ? [] : [l.resetsAt]))
@@ -659,27 +692,45 @@ export class SessionManager {
     return Object.fromEntries([...this.agents].map(([id, slot]) => [id, slot.rateLimits]))
   }
 
-  /** Whether one of the agent's sessions has a prompt in flight, a turn running or a background job. */
+  /**
+   * Whether one of the agent's sessions has a prompt in flight, a turn running or a background job.
+   * A plain agent id asks about its processes in every profile.
+   */
   isAgentBusy(agentId: string): boolean {
-    return this.slot(agentId).activePrompts > 0 || this.hasTurn(agentId) || this.hasBackgroundWork(agentId)
+    return this.runsOf(agentId).some((run) => this.slot(run).activePrompts > 0 || this.hasTurn(run) || this.hasBackgroundWork(run))
+  }
+
+  /** The processes an id names: itself, and for a plain agent id its processes in the other profiles too. */
+  private runsOf(agentId: string): string[] {
+    if (agentId.includes('@')) return [agentId]
+    return [agentId, ...[...this.agents.keys()].filter((run) => run !== agentId && parseRun(run).agent === agentId)]
   }
 
   /** Work with no prompt in flight, which stopping the agent's process would kill. */
   private hasBackgroundWork(agentId: string): boolean {
-    return [...this.runtimes].some(([id, rt]) => (rt.jobs.size > 0 || rt.turn?.auto) && this.deps.store.getSession(id)?.agentId === agentId)
+    return [...this.runtimes].some(([id, rt]) => (rt.jobs.size > 0 || rt.turn?.auto) && this.runOf(id) === agentId)
   }
 
   private hasTurn(agentId: string): boolean {
-    return [...this.runtimes].some(([id, rt]) => rt.turn !== undefined && this.deps.store.getSession(id)?.agentId === agentId)
+    return [...this.runtimes].some(([id, rt]) => rt.turn !== undefined && this.runOf(id) === agentId)
   }
 
-  /** Stops the agent's process if no prompt is in flight and no job runs. The next request starts a fresh one. */
+  /**
+   * Stops the agent's process if no prompt is in flight and no job runs. The next request starts a
+   * fresh one. A plain agent id stops its processes in every profile; true when all of them stopped.
+   */
   async restartIdleAgent(agentId: string, waitForResume = false): Promise<boolean> {
+    const runs = this.runsOf(agentId)
+    const results = await Promise.all(runs.map((run) => this.restartIdleRun(run, waitForResume)))
+    return results.every(Boolean)
+  }
+
+  private async restartIdleRun(agentId: string, waitForResume: boolean): Promise<boolean> {
     const slot = this.slot(agentId)
     const turns = (): boolean => this.hasTurn(agentId)
     if (slot.activePrompts > 0 || this.hasBackgroundWork(agentId) || (waitForResume && turns())) return false
     // A background resume must finish before disposing the connection it is loading.
-    if (waitForResume) await Promise.all([...this.runtimes].filter(([id]) => this.deps.store.getSession(id)?.agentId === agentId)
+    if (waitForResume) await Promise.all([...this.runtimes].filter(([id]) => this.runOf(id) === agentId)
       .map(([, rt]) => rt.attaching?.promise.catch(() => {})))
     if (slot.activePrompts > 0 || this.hasBackgroundWork(agentId) || (waitForResume && turns())) return false
     if (!slot.connection) return true
@@ -797,9 +848,10 @@ export class SessionManager {
 
   // Sessions
 
-  /** The session list: draft reviews aren't in it. */
+  /** The session list: the current profile's sessions, without draft reviews. */
   listSessions(): Session[] {
-    return this.deps.store.listSessions().filter((s) => !s.draft)
+    const profile = this.currentProfile()
+    return this.deps.store.listSessions().filter((s) => !s.draft && (s.profile ?? DEFAULT_PROFILE_ID) === profile)
   }
 
   /** What the user sent, in every session, newest first and each once (SPEC → Composer → History). */
@@ -816,16 +868,18 @@ export class SessionManager {
   }
 
   private startSessionAt(cwd: string, agentId: string, options: StartOptions, project?: string, worktree?: { project: string; branch: string | null }): Session {
-    this.deps.getAgentConfig(agentId)
+    const profile = this.currentProfile()
+    this.deps.getAgentConfig(runId(agentId, profile))
     const id = randomUUID()
     const session: Session = {
       id, agentId, acpSessionId: `gloss-new:${id}`, cwd,
+      ...(profile !== DEFAULT_PROFILE_ID ? { profile } : {}),
       title: this.untitled(cwd, project), createdAt: this.now(),
       ...(project ? { project } : {}),
       ...(options.incognito ? { incognito: true as const } : {})
     }
     this.deps.store.insertSession(session)
-    this.deps.store.addProject(project ?? cwd, this.now())
+    this.deps.store.addProject(project ?? cwd, this.now(), profile)
     // An incognito session isn't told about the machine (SPEC → Incognito chats).
     if (worktree && !options.incognito) this.runtime(id).worktreeNote = worktreeNote(cwd, worktree.branch, worktree.project)
     this.deps.emit({ type: 'session', session })
@@ -837,17 +891,20 @@ export class SessionManager {
   async createSession(cwd: string, agentId: string, review?: ReviewRange & { title: string }, project?: string): Promise<Session> {
     const id = randomUUID()
     const servers = this.mcpServers(id, cwd)
+    const profile = this.currentProfile()
+    const run = runId(agentId, profile)
     let conn!: AgentConnection
     let mode!: ModeState
-    const res = await this.withAgent(agentId, async (c) => {
+    const res = await this.withAgent(run, async (c) => {
       conn = c
-      const created = await c.newSession(cwd, this.sessionMeta(agentId, 'new', review !== undefined ? 'review' : project && this.isChats(project) ? 'chat' : undefined), servers)
-      mode = await this.applyMode(agentId, cwd, {}, c, created.sessionId, created.modes)
+      const created = await c.newSession(cwd, this.sessionMeta(run, 'new', review !== undefined ? 'review' : project && this.isChats(project) ? 'chat' : undefined), servers)
+      mode = await this.applyMode(run, cwd, {}, c, created.sessionId, created.modes)
       return created
     })
     const session: Session = {
       id,
       agentId,
+      ...(profile !== DEFAULT_PROFILE_ID ? { profile } : {}),
       acpSessionId: res.sessionId,
       cwd,
       title: review?.title ?? this.untitled(cwd, project),
@@ -860,7 +917,7 @@ export class SessionManager {
     }
     this.deps.store.insertSession(session)
     if (mode.saved.mode !== undefined || mode.saved.autoApprove !== undefined) this.deps.store.updateSession(session.id, mode.saved)
-    this.deps.store.addProject(session.project ?? cwd, this.now())
+    this.deps.store.addProject(session.project ?? cwd, this.now(), profile)
     this.register(session.acpSessionId, session.id)
     this.runtime(session.id).attachedTo = conn
     this.runtime(session.id).mcpFingerprint = JSON.stringify(servers)
@@ -1105,9 +1162,12 @@ export class SessionManager {
     const existing = this.deps.store.getSessionByAcpId(agentId, acpSessionId)
     if (existing) return existing
     const listed = listedAt ? Date.parse(listedAt) : NaN
+    const profile = this.currentProfile()
+    const run = runId(agentId, profile)
     const session: Session = {
       id: randomUUID(),
       agentId,
+      ...(profile !== DEFAULT_PROFILE_ID ? { profile } : {}),
       acpSessionId,
       cwd,
       title: title.trim() || this.untitled(cwd, project),
@@ -1119,10 +1179,10 @@ export class SessionManager {
     this.byAcpId.set(acpSessionId, session.id)
     const rt = this.runtime(session.id)
     try {
-      await this.withAgent(agentId, async (conn) => {
+      await this.withAgent(run, async (conn) => {
         if (!conn.canLoadSession) {
           throw new Error(
-            `${this.deps.getAgentConfig(agentId).name} can't resume its sessions, so they can't be opened here.`
+            `${this.deps.getAgentConfig(run).name} can't resume its sessions, so they can't be opened here.`
           )
         }
         // The load's replay is synced into the empty log.
@@ -1133,7 +1193,7 @@ export class SessionManager {
           if (!isResourceNotFound(err)) throw err
           // Listed but not loadable: a leftover of a deleted session (Claude Code
           // can rewrite a transcript's metadata after its delete). Remove it.
-          if (conn.canDeleteSessions) await this.deleteAgentSession(conn, agentId, acpSessionId).catch(() => {})
+          if (conn.canDeleteSessions) await this.deleteAgentSession(conn, run, acpSessionId).catch(() => {})
           throw new Error('That session has no conversation left (it was probably deleted), so it was removed.', {
             cause: err
           })
@@ -1147,7 +1207,7 @@ export class SessionManager {
     } finally {
       rt.importing = undefined
     }
-    store.addProject(session.project ?? cwd, this.now())
+    store.addProject(session.project ?? cwd, this.now(), profile)
     const imported = this.session(session.id)
     this.deps.emit({ type: 'session', session: imported })
     return imported
@@ -1214,7 +1274,7 @@ export class SessionManager {
   private async resume(id: string): Promise<void> {
     const session = this.session(id)
     try {
-      await this.withAgent(session.agentId, (conn) => this.attach(id, conn))
+      await this.withAgent(this.run(session), (conn) => this.attach(id, conn))
     } catch (err) {
       if (this.disposed || err instanceof SignInCancelledError || err instanceof SessionGoneError) return
       if (!this.deps.store.getSession(id)) return
@@ -1317,8 +1377,8 @@ export class SessionManager {
     if (rt.turn) await this.cancel(id)
     let warning: string | null = null
     try {
-      if (!session.acpSessionId.startsWith('gloss-new:')) await this.withAgent(session.agentId, async (conn) => {
-        if (conn.canDeleteSessions) await this.deleteAgentSession(conn, session.agentId, session.acpSessionId)
+      if (!session.acpSessionId.startsWith('gloss-new:')) await this.withAgent(this.run(session), async (conn) => {
+        if (conn.canDeleteSessions) await this.deleteAgentSession(conn, this.run(session), session.acpSessionId)
       })
     } catch (err) {
       // A session that never had a message may have no copy on the agent's side
@@ -1338,9 +1398,52 @@ export class SessionManager {
     return warning
   }
 
+  /**
+   * A deleted profile (SPEC → Profiles → Deleting a profile): drops its sessions and projects from
+   * Gloss and stops its agent processes. The transcripts go with the profile's folders, which the
+   * caller deletes afterwards; an agent's own folder that a native account used is left alone.
+   */
+  async forgetProfile(profile: string): Promise<void> {
+    for (const session of this.deps.store.listSessions({ forks: true })) {
+      if ((session.profile ?? DEFAULT_PROFILE_ID) !== profile) continue
+      const rt = this.runtime(session.id)
+      this.endJobs(session.id, rt)
+      this.clearScheduledContinue(session.id)
+      if (rt.turn) await this.cancel(session.id).catch(() => {})
+      this.withdrawRequests(session.id)
+      this.deps.store.deleteSession(session.id)
+      this.runtimes.delete(session.id)
+      this.byAcpId.delete(session.acpSessionId)
+      this.deps.emit({ type: 'sessionDeleted', sessionId: session.id })
+    }
+    for (const project of this.deps.store.listProjects()) if (project.profile === profile) this.deps.store.removeProject(project.path)
+    for (const [run, slot] of [...this.agents]) {
+      if (parseRun(run).profile !== profile) continue
+      this.agents.delete(run)
+      clearTimeout(slot.rateLimitTimer)
+      try {
+        ;(await slot.connection)?.dispose()
+      } catch {
+        // Never started.
+      }
+    }
+    this.detachClosed()
+  }
+
+  /**
+   * The switch note (SPEC → Profiles): a grey line in each conversation of the agent process whose
+   * account changed, where its next turn will go out on the new account.
+   */
+  noteAccountSwitch(run: string, accountName: string): void {
+    for (const session of this.deps.store.listSessions()) {
+      if (session.draft || this.run(session) !== run || this.deps.store.countUserMessages(session.id) === 0) continue
+      this.deps.emit({ type: 'notice', sessionId: session.id, threadId: null, text: `Now on ${accountName}` })
+    }
+  }
+
   /** session/delete, remembering the id so a copy the agent lists again stays hidden (see agentSessions). */
-  private deleteAgentSession(conn: AgentConnection, agentId: string, acpSessionId: string): Promise<void> {
-    this.deps.store.addDeletedAgentSession(agentId, acpSessionId)
+  private deleteAgentSession(conn: AgentConnection, run: string, acpSessionId: string): Promise<void> {
+    this.deps.store.addDeletedAgentSession(parseRun(run).agent, acpSessionId)
     return conn.deleteSession(acpSessionId)
   }
 
@@ -1369,11 +1472,11 @@ export class SessionManager {
     await rt.attaching?.promise.catch(() => {})
     let conn!: AgentConnection
     let mode!: ModeState
-    const res = await this.withAgent(session.agentId, async (c) => {
+    const res = await this.withAgent(this.run(session), async (c) => {
       conn = c
-      const created = await c.newSession(session.cwd, this.sessionMeta(session.agentId, 'new', this.instructionKind(session), this.incognito(session)), servers)
+      const created = await c.newSession(session.cwd, this.sessionMeta(this.run(session), 'new', this.instructionKind(session), this.incognito(session)), servers)
       // The fresh conversation keeps the session's mode.
-      mode = await this.applyMode(session.agentId, session.cwd, session, c, created.sessionId, created.modes, this.incognito(session))
+      mode = await this.applyMode(this.run(session), session.cwd, session, c, created.sessionId, created.modes, this.incognito(session))
       return created
     })
     if (rt.rewinding) throw new Error('Wait for conversation reset or rewind to finish.')
@@ -1399,7 +1502,7 @@ export class SessionManager {
 
     if (conn.canDeleteSessions) {
       try {
-        await this.deleteAgentSession(conn, session.agentId, old)
+        await this.deleteAgentSession(conn, this.run(session), old)
       } catch (err) {
         // Claude Code writes its transcript on the first prompt: an unused session has nothing to delete.
         if (hadMessages) this.notice(id, null, `Cleared, but the agent couldn't delete the old conversation: ${errorMessage(err)}`)
@@ -1416,7 +1519,7 @@ export class SessionManager {
   rewindPoints(id: string): RewindPoint[] {
     const session = this.session(id)
     if (session.forkOf) throw new Error("A fork thread can't be rewound.")
-    if (!canRewind(session.agentId)) throw new Error(`${this.deps.getAgentConfig(session.agentId).name} doesn't support rewind.`)
+    if (!canRewind(session.agentId)) throw new Error(`${this.deps.getAgentConfig(this.run(session)).name} doesn't support rewind.`)
     const messages = this.deps.store.listMessages(id)
     const eligible = new Set(this.rewindable(id, messages).map((m) => m.id))
     return messages.flatMap((m, index) => eligible.has(m.id)
@@ -1444,7 +1547,7 @@ export class SessionManager {
     const original = this.session(id)
     if (original.forkOf) throw new Error("A fork thread can't be rewound.")
     const rt = this.runtime(id)
-    if (!canRewind(original.agentId)) throw new Error(`${this.deps.getAgentConfig(original.agentId).name} doesn't support rewind.`)
+    if (!canRewind(original.agentId)) throw new Error(`${this.deps.getAgentConfig(this.run(original)).name} doesn't support rewind.`)
     if (rt.rewinding || rt.resetting || rt.turn || rt.queue.items.length) throw new Error('Finish or cancel the running turn and clear queued messages before rewinding.')
     this.clearScheduledContinue(id)
     rt.rewinding = true
@@ -1452,11 +1555,11 @@ export class SessionManager {
       await rt.attaching?.promise.catch(() => {})
       const findTarget = (): Message | undefined => this.rewindable(id, this.deps.store.listMessages(id)).find((m) => m.id === messageId)
       if (!findTarget()) throw new Error('That rewind point no longer exists.')
-      const forkId = await this.withAgent(original.agentId, (conn) => this.forkBefore(id, conn, messageId))
+      const forkId = await this.withAgent(this.run(original), (conn) => this.forkBefore(id, conn, messageId))
       const target = findTarget()
       const session = this.deps.store.getSession(id)
       if (!target || !session) {
-        if (forkId) await this.discardFork(original.agentId, forkId)
+        if (forkId) await this.discardFork(this.run(original), forkId)
         throw new Error('That rewind point no longer exists.')
       }
       const forks = this.deps.store.listForks(id)
@@ -1496,7 +1599,10 @@ export class SessionManager {
       if (index < 0) throw new Error('That rewind point no longer exists.')
       if (session.agentId === 'claude') {
         const uuid = messages[index].acpMessageId
-        return uuid ? () => (this.deps.forkClaude ?? forkClaude)(session.acpSessionId, session.cwd, uuid) : undefined
+        if (!uuid) return undefined
+        // The profile's account folder holds the transcript (SPEC → Profiles → On disk).
+        const configDir = this.deps.agentEnv(this.deps.getAgentConfig(this.run(session))).CLAUDE_CONFIG_DIR
+        return () => (this.deps.forkClaude ?? forkClaude)(session.acpSessionId, session.cwd, uuid, configDir)
       }
       // Codex forks whole turns, keeping the turn of the item it's given: name one of the
       // turn before. Steered messages are part of their turn.
@@ -1504,7 +1610,7 @@ export class SessionManager {
       const prompt = before.findLastIndex((m) => m.role === 'user' && !m.steered)
       if (prompt < 0) return null
       const item = before.slice(prompt + 1).findLast((m) => m.role === 'agent' && m.acpMessageId)?.acpMessageId ?? before[prompt].acpMessageId
-      return item ? () => conn.forkSession(session.acpSessionId, session.cwd, item, this.mcpServers(id, session.cwd, this.incognito(session)), this.sessionMeta(session.agentId, 'load', this.instructionKind(session), this.incognito(session))) : undefined
+      return item ? () => conn.forkSession(session.acpSessionId, session.cwd, item, this.mcpServers(id, session.cwd, this.incognito(session)), this.sessionMeta(this.run(session), 'load', this.instructionKind(session), this.incognito(session))) : undefined
     }
     let point = forkPoint()
     if (point === undefined) {
@@ -1544,7 +1650,7 @@ export class SessionManager {
         if (rt.turn) rt.turn.cancelled = true
         if (rt.turn && rt.attachedTo) await rt.attachedTo.cancel(fork.acpSessionId).catch(() => {})
       }
-      await this.discardFork(fork.agentId, fork.acpSessionId)
+      await this.discardFork(this.run(fork), fork.acpSessionId)
     }
   }
 
@@ -1563,7 +1669,7 @@ export class SessionManager {
   /** Picks the session's model or effort via the agent's config option, and saves it on the session. */
   async setChoice(id: string, kind: 'model' | 'effort', value: string): Promise<void> {
     const session = this.session(id)
-    await this.withAgent(session.agentId, async (conn) => {
+    await this.withAgent(this.run(session), async (conn) => {
       const acpSessionId = await this.attach(id, conn)
       const choice = this.runtime(id).live[kind]
       if (!choice) throw new Error(`The agent doesn't offer a choice of ${kind}.`)
@@ -1580,7 +1686,7 @@ export class SessionManager {
   /** Switches the session's permission mode (session/set_mode) and saves it on the session (SPEC → Permission modes). */
   async setMode(id: string, modeId: string): Promise<void> {
     const session = this.session(id)
-    await this.withAgent(session.agentId, async (conn) => {
+    await this.withAgent(this.run(session), async (conn) => {
       const acpSessionId = await this.attach(id, conn)
       const modes = this.runtime(id).live.modes
       if (!modes?.options.some((o) => o.value === modeId)) throw new Error(`The agent doesn't offer the mode "${modeId}".`)
@@ -1817,11 +1923,12 @@ export class SessionManager {
 
   // Projects
 
-  /** Folders opened in Gloss and folders of its sessions, by name, so the order never shifts with use. */
+  /** The current profile's folders opened in Gloss and folders of its sessions, by name, so the order never shifts with use. */
   listProjects(): Project[] {
+    const profile = this.currentProfile()
     const dated = [
-      ...this.deps.store.listSessions().map((s) => ({ path: s.project ?? s.cwd, at: s.createdAt })),
-      ...this.deps.store.listProjects().map((p) => ({ path: p.path, at: p.addedAt }))
+      ...this.deps.store.listSessions().filter((s) => (s.profile ?? DEFAULT_PROFILE_ID) === profile).map((s) => ({ path: s.project ?? s.cwd, at: s.createdAt })),
+      ...this.deps.store.listProjects().filter((p) => p.profile === profile).map((p) => ({ path: p.path, at: p.addedAt }))
     ].sort((a, b) => b.at - a.at)
     // The most recent spelling of a folder wins.
     const projects: Project[] = []
@@ -1837,7 +1944,7 @@ export class SessionManager {
     const chats = this.deps.chats
     if (chats) {
       const vault = chats.vault()
-      projects.unshift({ path: chats.root, name: CHATS_NAME, where: vault ? folderName(vault) : 'Second brain missing', chats: { vault } })
+      projects.unshift({ path: chats.root, name: CHATS_NAME, where: vault ? folderName(vault) : 'Chats folder missing', chats: { vault } })
     }
     return projects
   }
@@ -1845,8 +1952,18 @@ export class SessionManager {
   addProject(path: string): Project {
     if (this.isChats(path)) return this.listProjects()[0]
     const known = this.listProjects().find((p) => samePath(p.path, path))
-    this.deps.store.addProject(known?.path ?? path, this.now())
+    const owner = this.projectProfile(path)
+    if (owner && owner !== this.currentProfile()) throw new ProjectInOtherProfileError(owner, known?.path ?? path)
+    this.deps.store.addProject(known?.path ?? path, this.now(), this.currentProfile())
     return known ?? projectAt(path)
+  }
+
+  /** The profile a folder is a project of, if any: a folder belongs to one profile (SPEC → Profiles). */
+  projectProfile(path: string): string | undefined {
+    const row = this.deps.store.listProjects().find((p) => samePath(p.path, path))
+    if (row) return row.profile
+    const session = this.deps.store.listSessions().find((s) => samePath(s.project ?? s.cwd, path))
+    return session ? session.profile ?? DEFAULT_PROFILE_ID : undefined
   }
 
   /**
@@ -1870,13 +1987,13 @@ export class SessionManager {
         try {
           const listed = await this.agentSessions(path, agentId)
           if (listed.length === 0) continue
-          await this.withAgent(agentId, async (conn) => {
+          await this.withAgent(runId(agentId, this.currentProfile()), async (conn) => {
             if (!conn.canDeleteSessions) {
               warnings.push(`${this.agentName(agentId)} can't delete its sessions: ${listed.length} kept.`)
               return
             }
             for (const s of listed) {
-              await this.deleteAgentSession(conn, agentId, s.acpSessionId).catch((err) => {
+              await this.deleteAgentSession(conn, runId(agentId, this.currentProfile()), s.acpSessionId).catch((err) => {
                 warnings.push(`${s.title}: the agent couldn't delete it: ${errorMessage(err)}`)
               })
             }
@@ -1915,7 +2032,7 @@ export class SessionManager {
     return warnings.length > 0 ? warnings.join('\n') : null
   }
 
-  /** The agent's display name, or its id when its config is gone (a removed profile). */
+  /** The agent's display name, or its id when its config is gone (a removed custom agent). */
   private agentName(agentId: string): string {
     try {
       return this.deps.getAgentConfig(agentId).name
@@ -1934,11 +2051,14 @@ export class SessionManager {
     const folder = chats ? this.deps.chats?.vault() : cwd
     if (!folder) return []
     const deleted = new Set(this.deps.store.listDeletedAgentSessions(agentId))
+    const run = runId(agentId, this.currentProfile())
+    // An agent the profile doesn't have has nothing to list here.
+    if (this.deps.hasAgent && !this.deps.hasAgent(run)) return []
     // Antigravity lists every folder's sessions whatever `cwd` asks for: keep that folder's.
-    const all = this.deps.getAgentConfig(agentId).listsAllSessions === true
+    const all = this.deps.getAgentConfig(run).listsAllSessions === true
     const list = async (conn: AgentConnection, dir: string): Promise<acp.SessionInfo[]> =>
       (await conn.listSessions(dir)).filter((s) => !all || (!!s.cwd && samePath(s.cwd, dir)))
-    const listed = await this.withAgent(agentId, async (conn) => {
+    const listed = await this.withAgent(run, async (conn) => {
       if (!conn.canListSessions) return []
       // Claude lists a worktree's sessions under the project folder too (with their own
       // cwd); Codex only under the worktree's folder. Ask for each, once per session.
@@ -2011,7 +2131,7 @@ export class SessionManager {
   async createForkThread(sessionId: string, anchorMessageId: string | null, anchor: Anchor): Promise<Thread> {
     let session = this.session(sessionId)
     if (session.forkOf) throw new Error("A fork thread's replies can't be forked.")
-    const name = this.deps.getAgentConfig(session.agentId).name
+    const name = this.deps.getAgentConfig(this.run(session)).name
     if (!canFork(session.agentId)) throw new Error(`${name} can't fork sessions.`)
     anchor = this.checkAnchor(session, anchorMessageId, anchor)
     const existing = this.threadOn(sessionId, anchorMessageId, anchor)
@@ -2020,15 +2140,15 @@ export class SessionManager {
     if (rt.rewinding || rt.resetting) throw new Error('Wait for conversation reset or rewind to finish.')
 
     const forkSessionId = randomUUID()
-    const forkId = await this.withAgent(session.agentId, async (conn) => {
+    const forkId = await this.withAgent(this.run(session), async (conn) => {
       if (rt.attachedTo !== conn) await this.attach(sessionId, conn)
       session = this.session(sessionId)
       if (session.acpSessionId.startsWith('gloss-')) throw new Error(`${name} has nothing to fork yet.`)
-      return conn.forkSession(session.acpSessionId, session.cwd, null, this.mcpServers(forkSessionId, session.cwd, this.incognito(session)), this.sessionMeta(session.agentId, 'load', this.instructionKind(session), this.incognito(session)))
+      return conn.forkSession(session.acpSessionId, session.cwd, null, this.mcpServers(forkSessionId, session.cwd, this.incognito(session)), this.sessionMeta(this.run(session), 'load', this.instructionKind(session), this.incognito(session)))
     })
     const again = this.threadOn(sessionId, anchorMessageId, anchor)
     if (!this.deps.store.getSession(sessionId) || again) {
-      await this.discardFork(session.agentId, forkId)
+      await this.discardFork(this.run(session), forkId)
       if (again) return again
       throw new SessionGoneError()
     }
@@ -2041,6 +2161,7 @@ export class SessionManager {
       title: session.title,
       createdAt: this.now(),
       ...(session.project ? { project: session.project } : {}),
+      ...(session.profile ? { profile: session.profile } : {}),
       forkOf: { sessionId, threadId: thread.id }
     }
     this.deps.store.transaction(() => {
@@ -2170,7 +2291,7 @@ export class SessionManager {
     let replay: acp.SessionUpdate[]
     let replayedSubagents: Map<string, SubagentEntry>
     try {
-      loaded = await conn.loadSession(session.acpSessionId, session.cwd, this.sessionMeta(session.agentId, 'load', this.instructionKind(session), this.incognito(session)), servers)
+      loaded = await conn.loadSession(session.acpSessionId, session.cwd, this.sessionMeta(this.run(session), 'load', this.instructionKind(session), this.incognito(session)), servers)
     } catch (err) {
       if (isSessionInUse(err)) throw new Error('This session is open in Codex. Quit Codex to continue here.', { cause: err })
       if (isAuthRequired(err) || rt.importing) throw err
@@ -2196,7 +2317,7 @@ export class SessionManager {
     const at = before ? Date.parse(before) : NaN
     this.sync(sessionId, replay, Number.isFinite(at) ? at : this.now())
     this.syncSubagents(sessionId, replayedSubagents)
-    const mode = await this.applyMode(session.agentId, session.cwd, session, conn, session.acpSessionId, loaded.modes, this.incognito(session))
+    const mode = await this.applyMode(this.run(session), session.cwd, session, conn, session.acpSessionId, loaded.modes, this.incognito(session))
     rt.attachedTo = conn
     rt.mcpFingerprint = JSON.stringify(servers)
     this.saveMode(sessionId, mode)
@@ -2210,13 +2331,13 @@ export class SessionManager {
     const rt = this.runtime(sessionId)
     let session = this.session(sessionId)
     const servers = this.mcpServers(sessionId, session.cwd, this.incognito(session))
-    const res = await conn.newSession(session.cwd, this.sessionMeta(session.agentId, 'new', this.instructionKind(session), this.incognito(session)), servers)
-    const mode = await this.applyMode(session.agentId, session.cwd, session, conn, res.sessionId, res.modes, this.incognito(session))
+    const res = await conn.newSession(session.cwd, this.sessionMeta(this.run(session), 'new', this.instructionKind(session), this.incognito(session)), servers)
+    const mode = await this.applyMode(this.run(session), session.cwd, session, conn, res.sessionId, res.modes, this.incognito(session))
     // Deleting a conversation while startup is pending must not bring it back.
     if (this.disposed || !this.deps.store.getSession(sessionId)) {
       this.pendingLive.delete(res.sessionId)
       if (conn.canCloseSessions) await conn.closeSession(res.sessionId).catch(() => {})
-      if (conn.canDeleteSessions) await this.deleteAgentSession(conn, session.agentId, res.sessionId).catch(() => {})
+      if (conn.canDeleteSessions) await this.deleteAgentSession(conn, this.run(session), res.sessionId).catch(() => {})
       throw new SessionGoneError()
     }
     this.byAcpId.delete(session.acpSessionId)
@@ -2819,7 +2940,7 @@ export class SessionManager {
     let autoScheduleAt: number | undefined
     let attachedTo: AgentConnection | undefined
     try {
-      const conn = await this.connection(session.agentId)
+      const conn = await this.connection(this.run(session))
       await this.attach(sessionId, conn)
       // Changes made elsewhere come in before the prompt goes out.
       await this.ensureFresh(sessionId, conn, () => true)
@@ -2829,7 +2950,7 @@ export class SessionManager {
       } else {
         attachedTo = conn
         const prompt = promptBlocks(wire, [...(seed?.images ?? []), ...attachments], conn.promptCapabilities)
-        const slot = this.slot(session.agentId)
+        const slot = this.slot(this.run(session))
         slot.activePrompts++
         turn.unsent = undefined
         try {
@@ -2855,9 +2976,10 @@ export class SessionManager {
             cwd: session.cwd,
             errorText: result.error,
             cause,
-            rateLimits: this.slot(session.agentId).rateLimits,
+            rateLimits: this.slot(this.run(session)).rateLimits,
             now: this.now(),
-            fetchPlanUsage: this.deps.planUsage
+            // Limits are the account's: this session's agent process (see runId).
+            fetchPlanUsage: this.deps.planUsage ? (_agent, cwd) => this.deps.planUsage!(this.run(session), cwd) : undefined
           })
           if (limit.isLimit) {
             let scheduled = false
@@ -2991,8 +3113,8 @@ export class SessionManager {
   }
 
   private configOf(sessionId: string): AgentConfig | undefined {
-    const agentId = this.deps.store.getSession(sessionId)?.agentId
-    return agentId ? this.slot(agentId).config : undefined
+    const run = this.runOf(sessionId)
+    return run ? this.slot(run).config : undefined
   }
 
   /** A tool result saying a job went to the background, from an agent that says nothing more about it. */
@@ -3165,7 +3287,7 @@ export class SessionManager {
     failure.pending = true
     try {
       if (failure.signIn) {
-        const conn = await this.connection(session.agentId)
+        const conn = await this.connection(this.run(session))
         if (conn.authMethods.length === 0) throw new Error('The agent offers no sign-in methods. Sign in outside Gloss, then try again.')
         if (!await this.requestSignIn(session.agentId, conn)) throw new SignInCancelledError()
       }
@@ -3391,7 +3513,7 @@ export class SessionManager {
     const u = n.update
     // codex-acp emits connection diagnostics as synthetic tools on every resume.
     // Keep these out of both live turns and history replay; /mcp exposes status.
-    if (agentId === 'codex' && (u.sessionUpdate === 'tool_call' || u.sessionUpdate === 'tool_call_update') && u.toolCallId.startsWith('mcp_startup.')) return
+    if (parseRun(agentId).agent === 'codex' && (u.sessionUpdate === 'tool_call' || u.sessionUpdate === 'tool_call_update') && u.toolCallId.startsWith('mcp_startup.')) return
     if (this.onSubagentUpdate(n)) return
     const sessionId = this.byAcpId.get(n.sessionId)
 

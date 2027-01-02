@@ -6,7 +6,8 @@ import { type FSWatcher, mkdirSync, readFileSync, watch, writeFileSync } from 'n
 import { join, resolve } from 'node:path'
 import { normalizeShortcut } from '../shared/shortcut'
 import { mcpError } from '../shared/mcp'
-import { PROFILE_ID, profilesError } from '../shared/agentProfiles'
+import { CUSTOM_AGENT_ID, customAgentsError } from '../shared/customAgents'
+import { profilesError, profilesSchema } from '../shared/profiles'
 import type { SettingsPatch, SettingsState } from '../shared/ipc'
 import {
   DEFAULT_CAPTURE_SHORTCUT,
@@ -23,7 +24,7 @@ type Raw = Record<string, unknown>
 /** What a new or saved file's `$schema` points at; editors resolve it next to the file. */
 const SCHEMA_REF = `./${SCHEMA_FILE}`
 
-const profileSchema = {
+const customAgentSchema = {
   type: 'array', items: {
     type: 'object', required: ['id', 'name', 'command', 'args', 'env'],
     properties: {
@@ -63,8 +64,9 @@ function fields(scope: SettingField['scope']): SettingField[] {
 function checkValue(field: SettingField, value: unknown): string | null {
   switch (field.type) {
     case 'bindings': return null // Per-command errors are resolved without rejecting unrelated settings.
+    case 'customAgents': return customAgentsError(value)
     case 'profiles': return profilesError(value)
-    case 'agent': return typeof value === 'string' && (['claude', 'codex', 'antigravity', 'opencode'].includes(value) || PROFILE_ID.test(value)) ? null : 'expected a built-in agent or custom profile ID'
+    case 'agent': return typeof value === 'string' && (['claude', 'codex', 'antigravity', 'opencode'].includes(value) || CUSTOM_AGENT_ID.test(value)) ? null : 'expected a built-in agent or custom agent ID'
     case 'mcp': return mcpError(value)
     case 'boolean':
       return typeof value === 'boolean' ? null : `expected true or false, got ${JSON.stringify(value)}`
@@ -102,6 +104,22 @@ export type Parsed =
   | { ok: false; error: string }
 
 /** Validates settings.json's text. Missing keys take their defaults; unknown keys are ignored. */
+/** Keys renamed since they were written: custom agents were once called agent profiles. */
+const LEGACY_KEYS: Record<string, string> = { agentProfiles: 'customAgents' }
+
+/** Renames old keys in place, keeping each in its position; a key already under its new name wins. */
+export function renameLegacyKeys(raw: Raw): boolean {
+  if (!Object.keys(LEGACY_KEYS).some((key) => key in raw)) return false
+  const entries = Object.entries(raw)
+  for (const key of Object.keys(raw)) delete raw[key]
+  for (const [key, value] of entries) {
+    const renamed = LEGACY_KEYS[key]
+    if (!renamed) raw[key] = value
+    else if (!entries.some(([k]) => k === renamed)) raw[renamed] = value
+  }
+  return true
+}
+
 export function parseSettings(text: string, defaults: GlobalSettings): Parsed {
   let raw: unknown
   try {
@@ -148,7 +166,7 @@ export function settingsSchema(defaults: GlobalSettings): object {
       fields(scope).map((f) => [
         f.key,
         {
-          ...(f.type === 'bindings' ? { type: 'object', additionalProperties: false, properties: Object.fromEntries(COMMANDS.filter(c => c.editable).map(c => [c.id, { type: 'string', description: c.label }])) } : f.type === 'mcp' ? mcpSchema : f.type === 'profiles' ? profileSchema : f.type === 'agent' ? { type: 'string', pattern: '^(claude|codex|opencode|custom:[a-z0-9][a-z0-9-]{0,63})$' } : f.type === 'port' ? { type: 'integer', minimum: 1024, maximum: 65535 } : f.type === 'percent' ? { type: 'number', minimum: 0, maximum: 100 } : { type: f.type === 'enum' || f.type === 'shortcut' ? 'string' : f.type }),
+          ...(f.type === 'bindings' ? { type: 'object', additionalProperties: false, properties: Object.fromEntries(COMMANDS.filter(c => c.editable).map(c => [c.id, { type: 'string', description: c.label }])) } : f.type === 'mcp' ? mcpSchema : f.type === 'customAgents' ? customAgentSchema : f.type === 'profiles' ? profilesSchema : f.type === 'agent' ? { type: 'string', pattern: '^(claude|codex|antigravity|opencode|custom:[a-z0-9][a-z0-9-]{0,63})$' } : f.type === 'port' ? { type: 'integer', minimum: 1024, maximum: 65535 } : f.type === 'percent' ? { type: 'number', minimum: 0, maximum: 100 } : { type: f.type === 'enum' || f.type === 'shortcut' ? 'string' : f.type }),
           ...(f.options && f.type !== 'agent' ? { enum: f.options.map((o) => o.value) } : {}),
           description: f.description,
           default: defaultsFor?.[f.key]
@@ -214,6 +232,11 @@ type Options = {
   defaults: GlobalSettings
   /** Called whenever the settings or the error change. */
   onChange?(next: SettingsState, prev: SettingsState): void
+  /**
+   * Moves secrets found in the parsed file elsewhere, changing it in place (SPEC → Profiles →
+   * Secrets). Returns a warning when it moved any; the file is then rewritten without them.
+   */
+  takeSecrets?(raw: Raw): string | null
 }
 
 /**
@@ -290,10 +313,36 @@ export class SettingsFile {
       this.apply({ ...this.current, error: `${SETTINGS_FILE} is missing. Saving a setting here recreates it.` })
       return
     }
+    try {
+      const raw: unknown = JSON.parse(text)
+      if (isObject(raw) && renameLegacyKeys(raw as Raw)) {
+        text = serialize(raw as Raw)
+        writeFileSync(this.path, text)
+        this.lastText = text
+      }
+    } catch {
+      // Invalid JSON is reported by parseSettings below; a failed rename keeps the file as it is.
+    }
+    let moved: string | null = null
+    if (this.opts.takeSecrets) {
+      try {
+        const raw: unknown = JSON.parse(text)
+        if (isObject(raw)) moved = this.opts.takeSecrets(raw)
+        if (moved) {
+          text = serialize(raw as Raw)
+          writeFileSync(this.path, text)
+          this.lastText = text
+        }
+      } catch (err) {
+        // Invalid JSON is reported by parseSettings below; a failed move keeps the file as it is.
+        if (!(err instanceof SyntaxError)) moved = err instanceof Error ? err.message : String(err)
+      }
+    }
     const parsed = parseSettings(text, this.opts.defaults)
+    const warning = [parsed.ok ? parsed.warning : undefined, moved].filter(Boolean).join('\n') || null
     this.apply(
       parsed.ok
-        ? { path: this.path, global: parsed.global, projects: parsed.projects, error: parsed.warning ?? null }
+        ? { path: this.path, global: parsed.global, projects: parsed.projects, error: warning }
         : { ...this.current, error: parsed.error }
     )
   }

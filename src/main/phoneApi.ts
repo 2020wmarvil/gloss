@@ -1,4 +1,12 @@
+import { AsyncLocalStorage } from 'node:async_hooks'
 import { IPC } from '../shared/ipc'
+
+const phoneCalls = new AsyncLocalStorage<string>()
+
+/** The paired phone whose call is running, if a phone's call is (SPEC → Profiles: a phone keeps its own profile). */
+export function callingPhone(): string | undefined {
+  return phoneCalls.getStore()
+}
 
 /**
  * The calls a paired phone may make, by IPC channel (SPEC → Remote and mobile). Not settings, capture,
@@ -6,6 +14,9 @@ import { IPC } from '../shared/ipc'
  * windows or the badge: a phone runs the same handlers a window does, but only these.
  */
 export const PHONE_CHANNELS: ReadonlySet<string> = new Set([
+  IPC.profilesState,
+  IPC.profilesSwitch,
+  IPC.profilesSetActive,
   IPC.agentsList,
   IPC.agentsRateLimits,
   IPC.projectsList,
@@ -64,10 +75,13 @@ export class PhoneApi {
     this.handlers.set(channel, handler)
   }
 
-  /** Runs a phone's call. Rejects channels outside the allowlist, whatever was registered. */
-  async call(channel: string, args: unknown[]): Promise<unknown> {
+  /**
+   * Runs a phone's call. Rejects channels outside the allowlist, whatever was registered. The
+   * handler runs knowing which phone called (`callingPhone`): each phone has its own profile.
+   */
+  async call(channel: string, args: unknown[], deviceId?: string): Promise<unknown> {
     const handler = PHONE_CHANNELS.has(channel) ? this.handlers.get(channel) : undefined
     if (!handler) throw new Error('This isn\'t available from a phone.')
-    return handler(...args)
+    return deviceId === undefined ? handler(...args) : phoneCalls.run(deviceId, () => handler(...args))
   }
 }

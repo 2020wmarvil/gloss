@@ -10,6 +10,8 @@ import { formatReset } from './StatusLine'
 import { AppWindow, ChevronDown, ChevronRight, ChevronsUpDown, CircleAlert, Ellipsis, Folder, FolderGit2, GitBranch, GitCompare, HatGlasses, Info, List, Package, PanelLeft, Plus, RotateCcw, Search, Settings, Star, X } from 'lucide-react'
 import { folderName } from '@shared/paths'
 import { NO_SECOND_BRAIN } from '@shared/chats'
+import { runId, type ProfilesState } from '@shared/profiles'
+import { ProfileRow } from './ProfileMenu'
 
 type Props = {
   agents: AgentInfo[]
@@ -92,6 +94,11 @@ type Props = {
   onSettings(): void
   /** The downloaded update's version, which a footer button restarts into (SPEC → Shipping). */
   updateReady: string | null
+  /** The profiles, for the profile row at the foot (SPEC → Profiles); null while they load. */
+  profiles: ProfilesState | null
+  onSwitchProfile(id: string): void
+  onSetAccount(profileId: string, agent: string, accountId: string): void
+  onManageProfiles(): void
 }
 
 /** "now", "5m", "3h", "2d", "3w", "4mo". */
@@ -142,6 +149,7 @@ type Row =
 
 export function Sidebar(props: Props): React.JSX.Element {
   const { project, openId, running, agentSessions } = props
+  const profile = props.profiles?.profiles.find((p) => p.id === props.profiles?.current)
   const [switcherOpen, setSwitcherOpen] = useState(false)
   const [agentMenuOpen, setAgentMenuOpen] = useState(false)
   /** What the ▾ menu will start: picked rows, starting on the defaults each time it opens. */
@@ -214,7 +222,8 @@ export function Sidebar(props: Props): React.JSX.Element {
   const listError = (agentId: string): string | undefined => props.agentSessionsErrors.find((e) => e.agentId === agentId)?.message
 
   const limitNote = (agentId: string): React.JSX.Element | null => {
-    const reached = (props.rateLimits[agentId] ?? []).filter((l) => l.status === 'rejected')
+    // Limits are per agent process, one per profile (see runId).
+    const reached = (props.rateLimits[runId(agentId, props.profiles?.current ?? 'default')] ?? []).filter((l) => l.status === 'rejected')
     if (!reached.length) return null
     // Usable again once every reached window has reset.
     const resets = reached.every((l) => l.resetsAt !== undefined) ? Math.max(...reached.map((l) => l.resetsAt ?? 0)) : null
@@ -376,14 +385,16 @@ export function Sidebar(props: Props): React.JSX.Element {
     )
 
   return (
-    <nav className="sidebar" style={props.width === null ? undefined : { flexBasis: props.width }}>
+    <nav
+      className="sidebar"
+      style={{ ...(props.width === null ? {} : { flexBasis: props.width }), ...(profile ? { ['--pc' as string]: profile.color } : {}) }}
+    >
       <div className="sidebar-top">
         {/* Chats is its own place, picked in the title bar, so it has no project switcher (SPEC → Chats). */}
         {chats ? (
           <div className="switcher chats-heading" title={chats.vault ?? NO_SECOND_BRAIN}>
             <span className="switch-names">
               <b>Chats</b>
-              <span className="switch-where">{project?.where}</span>
             </span>
           </div>
         ) : (
@@ -463,7 +474,7 @@ export function Sidebar(props: Props): React.JSX.Element {
             className="secondary new-session"
             onClick={() => props.onNew()}
             disabled={props.creating || noVault || props.agents.find((a) => a.id === props.defaultAgent)?.available === false}
-            title={noVault ? NO_SECOND_BRAIN : chats ? `New chat with ${defaultName} in your second brain (Ctrl+N)` : `New session with ${defaultName} in ${placeName(props.place)} (Ctrl+N)`}
+            title={noVault ? NO_SECOND_BRAIN : chats ? `New chat with ${defaultName} (Ctrl+N)` : `New session with ${defaultName} in ${placeName(props.place)} (Ctrl+N)`}
           >
             {!props.creating && <Plus />}
             <span className="new-session-label">{props.creating ? 'Starting agent…' : chats ? 'New chat' : 'New session'}</span>
@@ -547,7 +558,7 @@ export function Sidebar(props: Props): React.JSX.Element {
               </>}
               <div className="menu-label">Agent</div>
               <div role="radiogroup" aria-label="Agent">
-              {props.agents.map((a) => (
+              {props.agents.filter((a) => !a.outsideProfile).map((a) => (
                 <div key={a.id} className="agent-item">
                   <button
                     role="menuitemradio"
@@ -705,6 +716,15 @@ Click to retry.`}
             </span>
           )}
         </button>
+        {props.profiles && (
+          <ProfileRow
+            state={props.profiles}
+            agentName={agentName}
+            onSwitch={props.onSwitchProfile}
+            onSetActive={props.onSetAccount}
+            onManage={props.onManageProfiles}
+          />
+        )}
       </div>
 
       {confirmDelete && (

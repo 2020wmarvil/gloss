@@ -80,6 +80,19 @@ it('preserves adapter instructions and native OpenCode settings when adding plug
   expect(library.configureAgent(getAgentConfig('codex')).sessionMeta!('').new).not.toHaveProperty('additionalRoots')
 })
 
+it("gives a profile's agents only the plugins on in it", () => {
+  const a = addPlugin('writing'); const b = addPlugin('review')
+  for (const id of [a, b]) for (const agent of ['claude', 'codex']) library.enable(id, agent, true)
+  const claudePlugins = (allowed: string[] | null) => (library.configureAgent(getAgentConfig('claude'), allowed).sessionMeta?.('').new?.claudeCode as { options?: { plugins?: { path: string }[] } } | undefined)?.options?.plugins?.map(p => p.path) ?? []
+  expect(claudePlugins(null)).toEqual(expect.arrayContaining([join(root, 'plugins/runtime/claude/writing'), join(root, 'plugins/runtime/claude/review')]))
+  expect(claudePlugins([a])).toEqual([join(root, 'plugins/runtime/claude/writing')])
+  expect(claudePlugins([])).toEqual([])
+  // Codex reads one shared folder, so it gets its enabled plugins only when all of them are on in the profile.
+  const codexRoots = (allowed: string[] | null) => library.configureAgent(getAgentConfig('codex'), allowed).sessionMeta?.('').new?.additionalRoots
+  expect(codexRoots([a, b])).toEqual([join(root, 'plugins/runtime/codex')])
+  expect(codexRoots([a])).toBeUndefined()
+})
+
 it('requires custom agent configuration and refuses pre-existing deployment content', () => {
   const id = addPlugin('writing')
   const custom = join(root, 'custom-skills')
@@ -300,7 +313,7 @@ describe('import (phase 2)', () => {
   it('lists the built-in plugin read-only and always on, and rewrites a hand edit before an agent starts', () => {
     library.reconcile()
     const builtin = library.list().plugins[0]
-    expect(builtin).toMatchObject({ id: 'gloss:builtin', builtin: true, problems: [], skills: [{ id: 'new-plugin', files: ['SKILL.md'] }, { id: 'doctor', files: ['SKILL.md'] }] })
+    expect(builtin).toMatchObject({ id: 'gloss:builtin', builtin: true, problems: [], skills: [{ id: 'new-plugin', files: ['SKILL.md'] }, { id: 'doctor', files: ['SKILL.md'] }, { id: 'settings', files: ['SKILL.md'] }] })
     expect(builtin.skills[0].description).toMatch(/^Create a plugin in Gloss/)
     expect(builtin.skills[1].description).toMatch(/^Work out why a Gloss plugin/)
     const doctor = library.readFile('gloss:builtin', 'skills/doctor/SKILL.md').content

@@ -23,7 +23,7 @@ describe('PhoneApi', () => {
       IPC.sessionsSaveMarkdown, IPC.sessionsCopyMarkdown, IPC.composerShell, IPC.composerEditDraft,
       IPC.composerContexts, IPC.composerAttach, IPC.captureStart, IPC.annotateOpen, IPC.authSignIn,
       IPC.projectsOpen, IPC.projectsDelete, IPC.projectsClone, IPC.projectsCreateAt, IPC.settingsPickFolder,
-      IPC.agentsTestOpenCode, IPC.agentsTestProfile, IPC.windowsPopOut, IPC.setBadge, IPC.confirmClose
+      IPC.agentsTestOpenCode, IPC.agentsTestCustom, IPC.windowsPopOut, IPC.setBadge, IPC.confirmClose
     ]) expect(PHONE_CHANNELS.has(channel), channel).toBe(false)
   })
 

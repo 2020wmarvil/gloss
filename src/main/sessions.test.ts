@@ -8,7 +8,7 @@ import type { GlossEvent, PullRequest } from '../shared/ipc'
 import { AgentConnection } from './acp'
 import type { AgentConfig } from './agents'
 import { Store } from './db'
-import { folderWhere, SessionManager, type WorktreeGit } from './sessions'
+import { folderWhere, ProjectInOtherProfileError, SessionManager, type WorktreeGit } from './sessions'
 import type { UnfinishedWork, WorktreeEntry } from './worktrees'
 import { FORK_NOTE, FORK_SUMMARY_LABEL, FORK_SUMMARY_PROMPT, splitForkSummary, threadTag, toMainTag, wireTag, withForkSummary } from '../shared/wire'
 import { isFirstPass, REVIEW_INSTRUCTIONS, type ReviewDiff } from '../shared/review'
@@ -589,6 +589,76 @@ describe('SessionManager', () => {
     await manager.send(session.id, 'two', null)
     await manager.rewindSession(session.id, store.listMessages(session.id).find((m) => m.text === 'two')!.id)
     expect(state.forkMeta).toEqual([{ additionalRoots: ['/plugins/codex'], jetbrains: { air: { fork: { version: 1, messageId: 'msg-one' } } } }])
+  })
+
+  it('runs one agent process per profile, and keeps each profile\'s sessions and projects apart', async () => {
+    state.script = async ({ say, text }) => { await say(`re: ${text}`, `msg-${text}`); return 'end_turn' }
+    let profile = 'default'
+    const runs: string[] = []
+    const envs: string[] = []
+    manager = new SessionManager({
+      store,
+      emit: (e) => events.push(e),
+      getAgentConfig: (run) => { runs.push(run); return { ...config, ...(run.includes('@') ? { profile: run.split('@')[1] } : {}) } },
+      agentEnv: (c) => ({ PROFILE: c.profile ?? 'default' }),
+      connect: (_c, env, handlers) => { envs.push(env.PROFILE ?? ''); return AgentConnection.open(agentApp(state), handlers) },
+      runInTerminal: runInTerminal as never,
+      now: () => 1000,
+      currentProfile: () => profile
+    })
+    const home = await manager.createSession('/home-project', 'claude')
+    await manager.send(home.id, 'one', null)
+    profile = 'work'
+    const work = await manager.createSession('/work-project', 'claude')
+    await manager.send(work.id, 'two', null)
+    expect(work.profile).toBe('work')
+    expect(home.profile).toBeUndefined()
+    expect(runs).toContain('claude@work')
+    expect(envs).toEqual(['default', 'work'])
+    // Each profile lists only its own.
+    expect(manager.listSessions().map((s) => s.id)).toEqual([work.id])
+    expect(manager.listProjects().map((p) => p.path)).toEqual(['/work-project'])
+    expect(() => manager.addProject('/home-project')).toThrow(ProjectInOtherProfileError)
+    profile = 'default'
+    expect(manager.listSessions().map((s) => s.id)).toEqual([home.id])
+    // A session keeps its profile's process whatever the window shows.
+    await manager.send(work.id, 'three', null)
+    expect(envs).toEqual(['default', 'work'])
+    // A plain agent id restarts the agent in every profile.
+    expect(await manager.restartIdleAgent('claude')).toBe(true)
+    await manager.send(work.id, 'four', null)
+    expect(envs).toEqual(['default', 'work', 'work'])
+  })
+
+  it("gives each session its profile's MCP servers, and forgets a deleted profile's sessions and projects", async () => {
+    state.script = async ({ say, text }) => { await say(`re: ${text}`, `msg-${text}`); return 'end_turn' }
+    let profile = 'default'
+    const asked: string[] = []
+    manager = new SessionManager({
+      store,
+      emit: (e) => events.push(e),
+      getAgentConfig: (run) => ({ ...config, ...(run.includes('@') ? { profile: run.split('@')[1] } : {}) }),
+      agentEnv: () => ({}),
+      connect: (_c, _env, handlers) => AgentConnection.open(agentApp(state), handlers),
+      runInTerminal: runInTerminal as never,
+      now: () => 1000,
+      currentProfile: () => profile,
+      mcpServers: (_cwd, p) => { asked.push(p); return [{ name: `${p}-docs`, command: 'docs', args: [], env: [] }] }
+    })
+    const home = await manager.createSession('/home-project', 'claude')
+    profile = 'work'
+    const work = await manager.createSession('/work-project', 'claude')
+    expect(state.mcpRequests.map((r) => (r.servers as { name: string }[]).map((x) => x.name))).toEqual([['default-docs'], ['work-docs']])
+    // A Default session keeps Default's servers while the window shows another profile.
+    await manager.send(home.id, 'one', null)
+    expect(asked.at(-1)).toBe('default')
+    events = []
+    await manager.forgetProfile('work')
+    expect(store.getSession(work.id)).toBeUndefined()
+    expect(events).toContainEqual({ type: 'sessionDeleted', sessionId: work.id })
+    expect(manager.listProjects()).toEqual([])
+    profile = 'default'
+    expect(manager.listSessions().map((s) => s.id)).toEqual([home.id])
   })
 
   it('starts the agent again from the config its afterStart returns, once', async () => {
@@ -2778,7 +2848,7 @@ describe('SessionManager', () => {
         { path: '/work/app', name: 'app', where: '/work' }
       ])
       vault = null
-      expect(manager.listProjects()[0]).toEqual({ path: ROOT, name: 'Chats', where: 'Second brain missing', chats: { vault: null } })
+      expect(manager.listProjects()[0]).toEqual({ path: ROOT, name: 'Chats', where: 'Chats folder missing', chats: { vault: null } })
     })
 
     it('starts a chat in the vault, listed under Chats, with the chat instructions', async () => {

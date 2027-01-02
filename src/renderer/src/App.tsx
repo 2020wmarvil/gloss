@@ -4,7 +4,8 @@ import { SearchDialog } from './SearchDialog'
 import { CloneDialog } from './CloneDialog'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { GlossEvent, PaneState } from '@shared/ipc'
-import { sameFolder } from '@shared/paths'
+import { folderName, sameFolder } from '@shared/paths'
+import { parseProjectConflict } from '@shared/profiles'
 import { projectOf } from '@shared/worktree'
 import { projectSettings, type GlobalSettings } from '@shared/settings'
 import type { AgentSession, Project, Session, StartOptions, Worktree } from '@shared/types'
@@ -70,12 +71,19 @@ function byActivity(list: Session[]): Session[] {
 const FRESH_PANE: PaneState = { threadId: null, sideOpen: false, general: false, sideTab: 'threads', expandedFiles: [], drafts: {}, scroll: {} }
 
 export function App(): React.JSX.Element {
-  const { settings, agents, rateLimits, sent, signIn, fullScreenHint, updates, updateSettings } = useAppData()
+  const { settings, agents, rateLimits, sent, signIn, fullScreenHint, updates, updateSettings, profiles, setProfiles } = useAppData()
+  /** The window's profile, for the event handler: other profiles' sessions aren't listed (SPEC → Profiles). */
+  const profileRef = useRef<string | null>(null)
+  profileRef.current = profiles?.current ?? null
   const s = useSession()
   const { load, close: closeSession, openId } = s
   const [showSettings, setShowSettings] = useState(false)
   /** The section Settings opens on from another screen: the project's page from Worktrees, MCP servers from Plugins. */
   const [settingsSection, setSettingsSection] = useState<SettingsSection | undefined>(undefined)
+  /** Bumped when something opens Settings on a section, so an open Settings screen moves there too. */
+  const [settingsOpened, setSettingsOpened] = useState(0)
+  /** Settings > Profiles opens with the agent list open (first run's Set up an agent). */
+  const [settingsAddAgent, setSettingsAddAgent] = useState(false)
   const [showSearch, setShowSearch] = useState(false)
   const [showClone, setShowClone] = useState(false)
   /** The Worktrees screen (SPEC → Worktrees), in the center like Settings. */
@@ -171,7 +179,12 @@ export function App(): React.JSX.Element {
   /** The project Code goes back to from Chats (SPEC → Chats). */
   const lastCodeProject = useRef<string | null>(null)
   if (project && !project.chats) lastCodeProject.current = project.path
-  const agent = settings ? agents.find((a) => a.id === settings.global.defaultAgent) ?? agents[0] : undefined
+  // The starred agent, or the profile's first when the profile doesn't have it (SPEC → Profiles).
+  const agent = settings
+    ? agents.find((a) => a.id === settings.global.defaultAgent && !a.outsideProfile) ?? agents.find((a) => !a.outsideProfile) ?? agents[0]
+    : undefined
+  /** First run: the window's profile has no agents yet, so nothing can start (SPEC → Profiles → First run). */
+  const noAgents = !!profiles && Object.keys(profiles.profiles.find((p) => p.id === profiles.current)?.agents ?? {}).length === 0
 
   const refreshProjects = useCallback(async () => setProjects(await window.gloss.projects.list()), [])
   const pendingDiscovery = useRef(new Set<string>())
@@ -248,7 +261,7 @@ export function App(): React.JSX.Element {
     switch (event.type) {
       case 'session':
         // A draft review is listed once something is sent in it.
-        if (!event.session.draft) setSessions((list) => byActivity(upsert(list, event.session)))
+        if (!event.session.draft && (profileRef.current === null || (event.session.profile ?? 'default') === profileRef.current)) setSessions((list) => byActivity(upsert(list, event.session)))
         break
       case 'sessionDeleted':
         setSessions((list) => list.filter((x) => x.id !== event.sessionId))
@@ -436,10 +449,17 @@ export function App(): React.JSX.Element {
 
   async function openProject(): Promise<void> {
     setSidebarError(null)
-    const p = await window.gloss.projects.open()
-    if (!p) return
-    await refreshProjects()
-    selectProject(p.path, sessions)
+    try {
+      const p = await window.gloss.projects.open()
+      if (!p) return
+      await refreshProjects()
+      selectProject(p.path, sessions)
+    } catch (err) {
+      // A folder belongs to one profile: offer that profile instead (SPEC → Profiles).
+      const conflict = parseProjectConflict(errorText(err))
+      if (conflict) setConflict(conflict)
+      else setSidebarError(errorText(err))
+    }
   }
 
   /** New project (SPEC → Projects and sessions): an empty folder from the picker, made a Git repository. */
@@ -731,6 +751,53 @@ export function App(): React.JSX.Element {
 
   const closeSettings = useCallback(() => setShowSettings(false), [])
 
+  /** Opens Settings on a section, even when Settings is already open. */
+  const openSettingsAt = (section: SettingsSection, addAgent = false): void => {
+    leavePlugins(() => {
+      setShowWorktrees(false)
+      setSettingsSection(section)
+      setSettingsAddAgent(addAgent)
+      setSettingsOpened((n) => n + 1)
+      setShowSettings(true)
+    })
+  }
+
+  // Switching profile swaps the sidebar to that profile's projects and sessions (SPEC → Profiles).
+  // Session windows of the old profile stay open.
+  const shownProfile = useRef<string | null>(null)
+  /** A folder that is another profile's project, whose profile the user may switch to. */
+  const [conflict, setConflict] = useState<{ profile: string; path: string } | null>(null)
+  /** The project to show once a switch to its profile has loaded. */
+  const openAfterSwitch = useRef<string | null>(null)
+  const currentProfile = profiles?.current ?? null
+  useEffect(() => {
+    if (currentProfile === null) return
+    const before = shownProfile.current
+    shownProfile.current = currentProfile
+    if (before === null || before === currentProfile) return
+    setAgentSessions({})
+    setAgentSessionErrors({})
+    discovered.current = { path: null, ids: new Set() }
+    void Promise.all([window.gloss.projects.list(), window.gloss.sessions.list()]).then(([ps, list]) => {
+      setProjects(ps)
+      setSessions(list)
+      const wanted = openAfterSwitch.current
+      openAfterSwitch.current = null
+      const first = list.find((x) => !poppedRef.current.includes(x.id))
+      if (wanted && ps.some((p) => sameFolder(p.path, wanted))) {
+        setProjectPath(wanted)
+        const there = list.find((x) => sameFolder(projectOf(x), wanted) && !poppedRef.current.includes(x.id))
+        if (there) void selectSession(there.id)
+        else closeSession()
+      } else if (first) void selectSession(first.id)
+      else {
+        closeSession()
+        const home = ps.find((p) => !p.chats) ?? ps[0]
+        setProjectPath(home ? home.path : null)
+      }
+    })
+  }, [currentProfile, selectSession, closeSession])
+
   /** The agents' own sessions in the shown project; null until each agent has listed them. */
   // Each agent's sessions show as soon as it answers, not when the slowest one does.
   const listedAgentSessions: ListedAgentSession[] = !projectPath
@@ -793,7 +860,12 @@ export function App(): React.JSX.Element {
       const code = projects.filter((p) => !p.chats)
       const back = code.find((p) => lastCodeProject.current !== null && sameFolder(p.path, lastCodeProject.current)) ?? code[0]
       if (back) selectProject(back.path, sessions)
-      else void openProject()
+      else {
+        // No code projects yet (a new profile starts with none): show the welcome screen with its
+        // Open a project buttons rather than popping a folder picker.
+        setProjectPath(null)
+        closeSession()
+      }
     }
   }
 
@@ -879,6 +951,10 @@ export function App(): React.JSX.Element {
               setShowSettings((on) => !on)
             })}
             onCollapse={() => hideSidebar(true)}
+            profiles={profiles}
+            onSwitchProfile={(id) => void window.gloss.profiles.switch(id).then(setProfiles).catch((err: unknown) => setSidebarError(errorText(err)))}
+            onSetAccount={(profileId, agentId, accountId) => void window.gloss.profiles.setActive(profileId, agentId, accountId).then(setProfiles).catch((err: unknown) => setSidebarError(errorText(err)))}
+            onManageProfiles={() => openSettingsAt('profiles')}
           />
           <ResizeHandle
             label="Resize sidebar"
@@ -894,6 +970,11 @@ export function App(): React.JSX.Element {
         {showSettings ? (
           settings && (
             <SettingsScreen
+              key={settingsOpened}
+              profiles={profiles}
+              onProfiles={setProfiles}
+              addAgent={settingsAddAgent}
+              agents={agents}
               state={settings}
               updates={updates}
               initialSection={settingsSection}
@@ -907,7 +988,7 @@ export function App(): React.JSX.Element {
         ) : showPlugins ? (
           <PluginsScreen
             onManageConnections={() => leavePlugins(() => {
-              setSettingsSection('mcp')
+              setSettingsSection('profiles')
               setShowSettings(true)
             })}
             onClose={() => setShowPlugins(false)}
@@ -963,7 +1044,17 @@ export function App(): React.JSX.Element {
         ) : (
           // The bead beside the wordmark and the ways to open a project, or beside the project's name and New session.
           <main className="empty-state">
-            {project ? (
+            {noAgents ? (
+              <>
+                <div className="lockup" role="img" aria-label="Gloss">
+                  <BrandMark size={52} />
+                  <span aria-hidden="true">gloss</span>
+                </div>
+                <button className="primary lg" onClick={() => openSettingsAt('profiles', true)}>
+                  Set up an agent
+                </button>
+              </>
+            ) : project ? (
               <>
                 <div className="lockup project" title={project.path}>
                   <BrandMark size={44} />
@@ -972,7 +1063,7 @@ export function App(): React.JSX.Element {
                 <button
                   className="primary lg"
                   onClick={() => void newSession()}
-                  disabled={!agent || creating}
+                  disabled={!agent || agent.available === false || creating}
                   title={agent ? `New session with ${agent.name}${commandHint('newSession')}` : undefined}
                 >
                   {!creating && <Plus />}
@@ -1000,6 +1091,31 @@ export function App(): React.JSX.Element {
         )}
       </div>
       {fullScreenHint > 0 && <FullScreenHint key={fullScreenHint} />}
+      {conflict && (() => {
+        const owner = profiles?.profiles.find((p) => p.id === conflict.profile)
+        return (
+          <div className="dialog-backdrop" onKeyDown={(e) => { if (e.key === 'Escape') setConflict(null) }}>
+            <div className="pf-dialog conflict-dialog" role="alertdialog" aria-modal="true" aria-labelledby="conflict-title">
+              <div className="pf-dhead">
+                <h2 id="conflict-title">{folderName(conflict.path)} belongs to</h2>
+                <span className="pf-chip">
+                  {owner && <span className="profile-dot" style={{ ['--pc' as string]: owner.color }} aria-hidden />}
+                  {owner?.name ?? conflict.profile}
+                </span>
+              </div>
+              <div className="pf-actions lined">
+                <button className="ghost" autoFocus onClick={() => setConflict(null)}>Cancel</button>
+                <button className="primary" disabled={!owner} onClick={() => {
+                  const target = conflict
+                  setConflict(null)
+                  openAfterSwitch.current = target.path
+                  void window.gloss.profiles.switch(target.profile).then(setProfiles).catch((err: unknown) => setSidebarError(errorText(err)))
+                }}>Switch profile</button>
+              </div>
+            </div>
+          </div>
+        )
+      })()}
       {showClone && <CloneDialog onClose={() => setShowClone(false)} onOpened={(p) => void openClonedProject(p)} />}
       {showSearch && <SearchDialog sessionId={sessionId ?? null} cwd={projectPath} onClose={() => setShowSearch(false)} onOpen={openSearchResult} />}
       {signIn && (

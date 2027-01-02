@@ -13,10 +13,23 @@ export function chatsFolder(settingsPath: string): string {
 export const NEW_CHAT_TITLE = 'New chat'
 
 /** Why New chat can't start. */
-export const NO_SECOND_BRAIN = "The second brain folder in Settings doesn't exist. Fix it, or clear it to use Gloss's own."
+export const NO_SECOND_BRAIN = "The Chats folder in Settings doesn't exist. Fix it, or clear it to use Gloss's own."
 
 /** Gloss's own vault, in the user's Documents folder, when the setting is empty. */
-export const DEFAULT_SECOND_BRAIN = 'Second Brain'
+export const DEFAULT_SECOND_BRAIN = 'Chats'
+/** Its earlier name: a vault already there keeps being used. */
+export const LEGACY_SECOND_BRAIN = 'Second Brain'
+
+/**
+ * The name of a profile's own vault in Documents: `Chats` for Default, `Chats (<id>)` for the
+ * others, or the older `Second Brain` name when that folder already exists, so earlier chats keep
+ * their folder.
+ */
+export function ownVaultName(profileId: string | undefined, exists: (name: string) => boolean, defaultId = 'default'): string {
+  const suffix = !profileId || profileId === defaultId ? '' : ` (${profileId})`
+  const legacy = `${LEGACY_SECOND_BRAIN}${suffix}`
+  return exists(legacy) ? legacy : `${DEFAULT_SECOND_BRAIN}${suffix}`
+}
 
 /** Added to the agent instructions of every chat (SPEC → Agent instructions). */
 export const CHAT_INSTRUCTIONS = `This is a general chat, not work on a project. The working folder is the user's second brain: an Obsidian vault of Markdown notes, linked with [[wikilinks]].

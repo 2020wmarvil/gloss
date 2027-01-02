@@ -277,6 +277,23 @@ describe('custom keyboard shortcuts', () => {
     expect(result).toMatchObject({ ok: true, global: { theme: 'dark', shortcuts: { stash: '', search: 'Ctrl+Shift+K' } }, warning: expect.stringContaining('bold') })
     expect(result.ok && result.global.shortcuts?.bold).toBeUndefined()
   })
+  it('renames the old agentProfiles key to customAgents in the file, in place', () => {
+    const agent = { id: 'custom:test', name: 'Test', command: 'agent', args: ['{instructions}'], env: {} }
+    const dir = mkdtempSync(join(tmpdir(), 'gloss-legacy-'))
+    try {
+      const file = new SettingsFile({ dir, defaults })
+      writeFileSync(file.path, JSON.stringify({ theme: 'dark', agentProfiles: [agent], defaultAgent: 'custom:test' }))
+      expect(file.load().global).toMatchObject({ customAgents: [agent], defaultAgent: 'custom:test' })
+      expect(Object.keys(JSON.parse(readFileSync(file.path, 'utf8')))).toEqual(['theme', 'customAgents', 'defaultAgent'])
+      // The new name wins when a file somehow has both.
+      writeFileSync(file.path, JSON.stringify({ customAgents: [agent], agentProfiles: [] }))
+      file.reload()
+      expect(JSON.parse(readFileSync(file.path, 'utf8'))).toEqual({ customAgents: [agent] })
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
   it('writes only overrides, refuses conflicting updates without changing the file, and reloads them after restart', () => {
     const dir = mkdtempSync(join(tmpdir(), 'gloss-shortcuts-'))
     try {

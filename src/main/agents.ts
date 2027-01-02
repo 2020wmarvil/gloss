@@ -6,6 +6,8 @@ import { INCOGNITO_PROMPT } from '../shared/incognito'
 export type AgentConfig = {
   id: string
   name: string
+  /** The profile whose account the process runs as (SPEC → Profiles); Default when omitted. */
+  profile?: string
   command: string
   args: string[]
   env?: Record<string, string>
@@ -13,7 +15,7 @@ export type AgentConfig = {
   startupTimeoutMs?: number
   /** The agent process's working folder; Gloss's own when unset. Antigravity makes it a workspace folder of every session. */
   cwd?: string
-  /** External profiles never expose arbitrary process or protocol diagnostics. */
+  /** Custom agents never expose arbitrary process or protocol diagnostics. */
   privateDiagnostics?: boolean
   /**
    * The user-installed CLI (SPEC → Shipping): Gloss finds it before starting the agent and

@@ -42,6 +42,7 @@ export function projectMcp(projects: Record<string, { mcpServers?: McpServer[] }
   return key ? projects[key].mcpServers ?? [] : []
 }
 
-export type McpImportSource = 'claude' | 'codex' | 'antigravity' | 'gloss'
+/** Where an import reads servers from: only the per-project lists of older Gloss versions. */
+export type McpImportSource = 'gloss'
 export type McpImportEntry = { id: string; name: string; source: string; server?: McpServer; problem?: string }
 export type McpImportPreview = { entries: McpImportEntry[]; problems: string[] }

@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import type { GlossEvent, SettingsPatch, SettingsState, UpdateState } from '@shared/ipc'
 import type { AgentInfo, AuthMethodInfo, RateLimit } from '@shared/types'
+import type { ProfilesState } from '@shared/profiles'
 import { CAPTURE } from './Composer'
 import { applyTheme } from './theme'
 
@@ -20,6 +21,8 @@ export function useAppData() {
   const [fullScreenHint, setFullScreenHint] = useState(0)
   /** Gloss's own update (SPEC → Shipping). */
   const [updates, setUpdates] = useState<UpdateState | null>(null)
+  /** The profiles and the window's current one (SPEC → Profiles). */
+  const [profiles, setProfiles] = useState<ProfilesState | null>(null)
 
   useEffect(() => {
     void window.gloss.settings.get().then(setSettings)
@@ -27,6 +30,8 @@ export function useAppData() {
     void window.gloss.agents.list().then(setAgents)
     void window.gloss.agents.rateLimits().then(setRateLimits)
     void window.gloss.updates.state().then(setUpdates)
+    // Optional: test doubles of window.gloss often leave it out.
+    void window.gloss.profiles?.state().then(setProfiles).catch(() => {})
   }, [])
 
   useEffect(
@@ -60,6 +65,12 @@ export function useAppData() {
           case 'authResolved':
             setSignIn((s) => (s?.agentId === event.agentId ? null : s))
             break
+          case 'profiles':
+            // Fetched rather than taken from the event: a phone's current profile is its own.
+            // Optional: test doubles of window.gloss often leave it out.
+    void window.gloss.profiles?.state().then(setProfiles).catch(() => {})
+            void window.gloss.agents.list().then(setAgents)
+            break
           case 'settings':
             setSettings(event.state)
             void window.gloss.agents.list().then(setAgents)
@@ -74,8 +85,8 @@ export function useAppData() {
 
   const updateSettings = useCallback(async (patch: SettingsPatch): Promise<void> => {
     setSettings(await window.gloss.settings.update(patch))
-    if (patch.global && ('opencodeExecutable' in patch.global || 'agentProfiles' in patch.global)) setAgents(await window.gloss.agents.list())
+    if (patch.global && ('opencodeExecutable' in patch.global || 'customAgents' in patch.global)) setAgents(await window.gloss.agents.list())
   }, [])
 
-  return { settings, agents, rateLimits, sent, signIn, fullScreenHint, updates, updateSettings }
+  return { settings, agents, rateLimits, sent, signIn, fullScreenHint, updates, updateSettings, profiles, setProfiles }
 }

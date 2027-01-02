@@ -1188,6 +1188,184 @@ button.new-session-agents {
   gap: 1px;
 }
 
+/* Profiles (SPEC → Profiles; docs/mocks/profiles.html). The profile's row is the sidebar's
+   last one, behind a hairline. */
+
+.profile-avatar {
+  flex: none;
+  display: grid;
+  place-items: center;
+  background: var(--pc);
+  color: #fff;
+  font-weight: 600;
+  line-height: 1;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.25);
+}
+
+.profile-row-wrap {
+  position: relative;
+  margin-top: 6px;
+  padding-top: 6px;
+  border-top: 1px solid var(--line);
+}
+
+button.profile-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 6px 8px;
+  border: 0;
+  border-radius: var(--r-md);
+  background: transparent;
+  text-align: left;
+  font-size: var(--t-13);
+  color: var(--ink);
+}
+
+button.profile-row:hover {
+  background: var(--hover);
+}
+
+.profile-row-name {
+  flex: 1;
+  min-width: 0;
+  font-weight: 600;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.profile-menu {
+  left: 0;
+  bottom: calc(100% + 4px);
+  width: 248px;
+  max-height: 70vh;
+  overflow-y: auto;
+}
+
+.profile-submenu {
+  left: 254px;
+  width: 230px;
+  max-height: 60vh;
+  overflow-y: auto;
+  z-index: 11;
+}
+
+/* The profile's color glows from the top corner, as on its dialogs (.pf-dialog). */
+.profile-menu,
+.profile-submenu {
+  background:
+    radial-gradient(120% 70% at 0% 0%, color-mix(in srgb, var(--pc, var(--accent)) 11%, transparent), transparent 62%),
+    var(--sheen),
+    var(--raised);
+}
+
+:root[data-theme='dark'] .profile-menu,
+:root[data-theme='dark'] .profile-submenu {
+  background:
+    radial-gradient(110% 75% at 0% 0%, color-mix(in srgb, var(--pc, var(--accent)) 17%, transparent), transparent 60%),
+    linear-gradient(to bottom, #272622, #1e1d1a);
+  box-shadow: var(--shadow-2), inset 0 0 0 1px rgba(255, 255, 255, 0.07), inset 0 1px 0 rgba(255, 255, 255, 0.1);
+}
+
+.menu button.profile-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 32px;
+  padding: 6px 8px;
+}
+
+.menu button.profile-item.current {
+  background: var(--selected);
+}
+
+.menu button.profile-item.manage {
+  color: var(--muted);
+}
+
+.menu button.profile-item.manage:hover {
+  color: var(--ink);
+}
+
+/* An account's name says its status: green when ready, amber when it needs a sign-in or key. */
+.account-name {
+  color: var(--ink);
+}
+
+.agent-row .account-name {
+  color: var(--faint);
+}
+
+.account-name[data-state='ready'],
+.agent-row .account-name[data-state='ready'] {
+  color: var(--done);
+}
+
+.account-name[data-state='out'],
+.agent-row .account-name[data-state='out'] {
+  color: var(--warn);
+}
+
+.agent-glyph {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  border-radius: 6px;
+  background: var(--selected);
+  box-shadow: inset 0 0 0 1px var(--line);
+  color: var(--ink-2);
+}
+
+.agent-glyph svg {
+  width: 13px;
+  height: 13px;
+}
+
+.menu button.profile-item.hov {
+  background: var(--hover);
+}
+
+.profile-item-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.profile-dot {
+  flex: none;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: var(--pc);
+}
+
+.profile-check {
+  flex: none;
+  width: 15px;
+  height: 15px;
+  color: var(--ink);
+}
+
+.profile-chevron,
+.profile-item-icon {
+  flex: none;
+  width: 14px;
+  height: 14px;
+  color: var(--faint);
+}
+
+.profile-item-icon {
+  width: 15px;
+  height: 15px;
+  color: var(--muted);
+}
+
 button.settings-button {
   justify-content: flex-start;
 }
@@ -1449,7 +1627,7 @@ button.settings-button.update-button:hover:not(:disabled) {
 }
 
 .opencode-settings input.setting-text,
-.agent-profile-settings textarea.setting-text {
+.custom-agent-settings textarea.setting-text {
   display: block;
   width: 100%;
   max-width: 520px;
@@ -1501,13 +1679,13 @@ button.settings-button.update-button:hover:not(:disabled) {
 }
 
 .agents-settings > section { margin-top: 24px; }
-.agents-settings > .agent-profile-settings {
+.agents-settings > .custom-agent-settings {
   padding-top: 24px;
   border-top: 1px solid var(--line);
 }
 
-.agent-profile-settings textarea.setting-text { height: auto; min-height: 88px; padding: 10px; resize: vertical; }
-.agent-profile-settings fieldset { border: 0; padding: 0; margin: 16px 0; min-width: 0; }
+.custom-agent-settings textarea.setting-text { height: auto; min-height: 88px; padding: 10px; resize: vertical; }
+.custom-agent-settings fieldset { border: 0; padding: 0; margin: 16px 0; min-width: 0; }
 .acp-heading, .acp-editor-heading { display: flex; align-items: center; justify-content: space-between; gap: var(--s-3); }
 .acp-heading button svg, .acp-editor-heading button svg, .acp-remove svg { width: var(--t-14); height: var(--t-14); }
 .agents-settings .acp-heading h3 { margin: 0; }
@@ -4639,12 +4817,11 @@ kbd {
 .mcp-settings details { margin: 8px 0; }
 
 .mcp-settings .mcp-actions { display: flex; flex-wrap: wrap; gap: 8px; margin: 12px 0; }
-.mcp-server-list { margin: 16px 0; }
-.mcp-server-list li { display: flex; align-items: center; gap: 8px; padding: 12px 18px; }
-.mcp-server-list li + li { border-top: 1px solid var(--line); }
-.mcp-server-list li > div { flex: 1; min-width: 0; }
-.mcp-server-list strong { margin-right: 10px; }
-.mcp-server-list p, .mcp-import-entry p { margin: 6px 0; overflow-wrap: anywhere; font-size: var(--t-12); }
+/* MCP servers sit on the profile's page, under its agents (SPEC → Profiles). */
+.mcp-add-menu { right: 0; top: calc(100% + 4px); width: 230px; }
+.mcp-settings .pf-sub.mono { font-family: var(--font-mono); font-size: var(--t-11); overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.mcp-settings .mcp-remove { margin-left: auto; }
+.mcp-import-entry p { margin: 6px 0; overflow-wrap: anywhere; font-size: var(--t-12); }
 .mcp-editor, .mcp-import-preview { padding: 16px 18px; margin: 12px 0; border-radius: var(--r-lg); background: var(--surface); box-shadow: var(--card); }
 .mcp-settings h4 { margin: 0 0 12px; }
 .mcp-editor label, .mcp-import-entry label { display: block; margin: 10px 0; font-size: var(--t-12); }
@@ -8204,4 +8381,831 @@ button.danger-text {
 .subagent-panel header .find-in-main + .close,
 .subagent-panel header .subagent-stop + .close {
   margin-left: 4px;
+}
+
+/* Settings > Profiles (SPEC → Profiles; D1 and A3 in docs/mocks/profiles.html). */
+.pf-page {
+  display: flex;
+  flex-direction: column;
+  gap: 26px;
+  max-width: 600px;
+  padding-bottom: 40px;
+}
+
+.pf-titlerow {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: -10px;
+  min-height: 36px;
+}
+
+.pf-pop-anchor {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+}
+
+button.pf-dot {
+  width: 12px;
+  height: 12px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: var(--pc);
+  box-shadow: 0 0 0 4px color-mix(in srgb, var(--pc) 18%, transparent);
+}
+
+button.pf-dot:hover {
+  box-shadow: 0 0 0 5px color-mix(in srgb, var(--pc) 30%, transparent);
+}
+
+button.pf-titlebtn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 8px 2px 6px;
+  margin-left: -2px;
+  border: 0;
+  border-radius: var(--r-md);
+  background: transparent;
+}
+
+button.pf-titlebtn:hover {
+  background: var(--hover);
+}
+
+.settings-body button.pf-titlebtn h2 {
+  margin: 0;
+  font-size: 22px;
+  letter-spacing: -0.025em;
+}
+
+button.pf-titlebtn svg {
+  width: 16px;
+  height: 16px;
+  color: var(--faint);
+}
+
+.pf-renaming {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.pf-title-input {
+  field-sizing: content;
+  min-width: 4ch;
+  font: 600 22px/1.3 var(--font-ui);
+  letter-spacing: -0.025em;
+  color: var(--ink);
+  border: 0;
+  padding: 2px 6px;
+  margin-left: -2px;
+  border-radius: var(--r-md);
+  background: var(--sunken);
+  box-shadow: var(--sink);
+  outline: none;
+  max-width: 300px;
+}
+
+.pf-title-input:focus,
+.pf-title-input:focus-visible {
+  outline: none;
+  box-shadow: var(--sink);
+}
+
+.pf-title-input::selection,
+.pf-titlefield input::selection {
+  background: var(--accent-mark);
+}
+
+.pf-hint {
+  font-size: var(--t-12);
+  color: var(--faint);
+  white-space: nowrap;
+}
+
+.pf-pop {
+  z-index: 20;
+}
+
+.pf-title-menu {
+  left: 0;
+  top: calc(100% + 4px);
+  width: 230px;
+}
+
+.pf-agent-menu {
+  left: 0;
+  top: calc(100% + 4px);
+  width: 240px;
+}
+
+.pf-colors {
+  position: absolute;
+  top: calc(100% + 12px);
+  left: -8px;
+  width: 252px;
+  padding: 14px;
+  background: var(--raised) var(--sheen);
+  border-radius: var(--r-lg);
+  box-shadow: var(--shadow-2), inset 0 0 0 1px var(--line), inset 0 1px 0 var(--edge);
+}
+
+button.pf-newbtn {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  margin-left: -4px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--r-md);
+  background: transparent;
+  color: var(--faint);
+}
+
+button.pf-newbtn:hover {
+  background: var(--hover);
+  color: var(--ink);
+}
+
+button.pf-newbtn svg {
+  width: 17px;
+  height: 17px;
+}
+
+/* The color picker (profile color and New profile): presets, a saturation/brightness square, hue, a code field. */
+.color-picker {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  max-width: 224px;
+}
+
+.color-swatches {
+  display: grid;
+  grid-template-columns: repeat(8, 1fr);
+  gap: 6px;
+}
+
+button.color-swatch {
+  aspect-ratio: 1;
+  width: 100%;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: var(--c);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.28), inset 0 0 0 1px rgba(0, 0, 0, 0.12);
+  transition: transform 120ms ease;
+}
+
+button.color-swatch:hover {
+  transform: scale(1.1);
+}
+
+button.color-swatch.on {
+  box-shadow: 0 0 0 2px var(--raised), 0 0 0 4px var(--c);
+}
+
+.color-area {
+  position: relative;
+  height: 128px;
+  border-radius: var(--r-md);
+  background: linear-gradient(to top, #000, transparent), linear-gradient(to right, #fff, var(--hue));
+  box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.18);
+  cursor: crosshair;
+  touch-action: none;
+}
+
+.color-area-knob {
+  position: absolute;
+  width: 14px;
+  height: 14px;
+  margin: -7px 0 0 -7px;
+  border-radius: 50%;
+  background: var(--c);
+  box-shadow: 0 0 0 2px #fff, 0 1px 4px rgba(0, 0, 0, 0.45);
+  pointer-events: none;
+}
+
+input.color-hue {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 100%;
+  height: 12px;
+  margin: 0;
+  border-radius: 6px;
+  background: linear-gradient(to right, #f00, #ff0 17%, #0f0 33%, #0ff 50%, #00f 67%, #f0f 83%, #f00);
+  box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.18);
+}
+
+input.color-hue::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: var(--c);
+  box-shadow: 0 0 0 2px #fff, 0 1px 4px rgba(0, 0, 0, 0.45);
+  cursor: pointer;
+}
+
+.color-code {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 32px;
+  padding: 0 10px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--r-md);
+  background: var(--surface);
+  box-shadow: var(--sink);
+}
+
+:root[data-theme='dark'] .color-code {
+  background: var(--sunken);
+}
+
+.color-code:focus-within {
+  border-color: var(--accent);
+  outline: 3px solid var(--focus);
+}
+
+.color-chip {
+  flex: none;
+  width: 14px;
+  height: 14px;
+  border-radius: 4px;
+  background: var(--c);
+  box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.15);
+}
+
+.color-code input {
+  flex: 1;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  box-shadow: none;
+  outline: none;
+  font: 500 var(--t-12) / 1 var(--font-mono);
+  color: var(--ink);
+}
+
+.pf-sec {
+  display: flex;
+  flex-direction: column;
+}
+
+.pf-addsec {
+  position: relative;
+}
+
+.pf-none {
+  margin: 0 0 -12px;
+  padding: 0 2px;
+  font-size: var(--t-13);
+  color: var(--muted);
+}
+
+.pf-addicon {
+  flex: none;
+  width: 15px;
+  height: 15px;
+  color: var(--accent);
+}
+
+.pf-sechead {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  margin-bottom: 8px;
+  padding: 0 2px;
+}
+
+.settings-body .pf-sechead h3 {
+  margin: 0;
+  font-size: var(--t-13);
+  font-weight: 600;
+  color: var(--ink);
+}
+
+button.pf-textbtn {
+  font-size: 12.5px;
+  color: var(--muted);
+  padding: 3px 7px;
+  margin-right: -7px;
+  border: 0;
+  border-radius: var(--r-sm);
+  background: transparent;
+}
+
+button.pf-textbtn:hover {
+  color: var(--ink);
+  background: var(--hover);
+}
+
+.pf-group {
+  display: flex;
+  flex-direction: column;
+  border-radius: 10px;
+  background: var(--surface);
+  box-shadow: var(--card);
+  overflow: hidden;
+}
+
+:root[data-theme='dark'] .pf-group {
+  background: var(--raised);
+}
+
+button.pf-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-height: 42px;
+  padding: 8px 14px;
+  border: 0;
+  background: transparent;
+  text-align: left;
+  font-size: 13.5px;
+  color: var(--ink);
+}
+
+button.pf-row + button.pf-row {
+  box-shadow: inset 0 1px 0 var(--line);
+}
+
+button.pf-row:hover {
+  background: var(--hover);
+}
+
+button.pf-row.pf-addrow {
+  color: var(--muted);
+}
+
+button.pf-row.pf-addrow:hover {
+  color: var(--ink);
+}
+
+.pf-row-text {
+  flex: 1;
+  min-width: 0;
+}
+
+.pf-sub {
+  display: block;
+  margin-top: 1px;
+  font-size: var(--t-12);
+  color: var(--faint);
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.pf-signedout {
+  font-size: 12.5px;
+  color: var(--warn);
+}
+
+.pf-chev {
+  flex: none;
+  width: 14px;
+  height: 14px;
+  color: var(--faint);
+}
+
+.pf-foot {
+  display: flex;
+  justify-content: flex-end;
+  padding-top: 6px;
+  border-top: 1px solid var(--line);
+}
+
+button.pf-delete,
+button.pf-remove {
+  font-size: var(--t-13);
+  color: var(--failed);
+  padding: 6px 10px;
+  margin-right: -10px;
+  border: 0;
+  border-radius: var(--r-sm);
+  background: transparent;
+}
+
+button.pf-remove {
+  height: var(--control);
+  margin: 0 0 0 -10px;
+}
+
+button.pf-delete:hover:not(:disabled),
+button.pf-remove:hover:not(:disabled) {
+  background: var(--failed-tint);
+}
+
+button.pf-delete:disabled {
+  opacity: 1;
+  color: var(--faint);
+}
+
+/* The account dialog: a raised sheet with the top sheen, the kinds as settings-nav rows, wells for fields. */
+.pf-dialog {
+  width: 440px;
+  max-width: 100%;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  border-radius: var(--r-lg);
+  /* The profile's color glows faintly from the top corner, so the sheet belongs to its profile. */
+  background:
+    radial-gradient(120% 70% at 0% 0%, color-mix(in srgb, var(--pc, var(--accent)) 11%, transparent), transparent 62%),
+    var(--sheen),
+    var(--raised);
+  box-shadow: var(--shadow-3), inset 0 0 0 1px var(--line), inset 0 1px 0 var(--edge);
+}
+
+:root[data-theme='dark'] .pf-dialog {
+  background:
+    radial-gradient(110% 75% at 0% 0%, color-mix(in srgb, var(--pc, var(--accent)) 17%, transparent), transparent 60%),
+    linear-gradient(to bottom, #272622, #1e1d1a);
+  box-shadow: var(--shadow-3), inset 0 0 0 1px rgba(255, 255, 255, 0.07), inset 0 1px 0 rgba(255, 255, 255, 0.1);
+}
+
+.pf-dialog.wide {
+  width: 600px;
+}
+
+.pf-dhead {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 20px 22px 14px;
+}
+
+.pf-dhead h2 {
+  margin: 0;
+  font-size: var(--t-16);
+  font-weight: 600;
+}
+
+.pf-grow {
+  flex: 1;
+}
+
+.pf-help {
+  margin: -4px 0 0;
+  font-size: var(--t-12);
+  line-height: 1.45;
+  color: var(--faint);
+}
+
+.pf-help code {
+  font-family: var(--font-mono);
+  font-size: 0.95em;
+  color: var(--muted);
+}
+
+.pf-titlefield {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  margin-left: -8px;
+  padding: 3px 8px;
+  border-radius: var(--r-md);
+  cursor: text;
+}
+
+.pf-titlefield:hover {
+  background: var(--hover);
+}
+
+.pf-titlefield:focus-within {
+  background: var(--sunken);
+  box-shadow: var(--sink);
+}
+
+.pf-titlefield input:focus,
+.pf-titlefield input:focus-visible {
+  outline: none;
+  box-shadow: none;
+}
+
+/* The dialog takes focus when it opens (so Esc works) without drawing a ring. */
+.pf-dialog:focus,
+.pf-dialog:focus-visible {
+  outline: none;
+}
+
+.pf-titlefield input {
+  field-sizing: content;
+  min-width: 4ch;
+  max-width: 300px;
+  padding: 0;
+  border: 0;
+  background: none;
+  box-shadow: none;
+  font: 600 16px/1.3 var(--font-ui);
+  letter-spacing: -0.01em;
+  color: var(--ink);
+  outline: none;
+}
+
+.pf-titlefield svg {
+  flex: none;
+  width: 13px;
+  height: 13px;
+  color: var(--faint);
+}
+
+.pf-titlefield:focus-within svg {
+  display: none;
+}
+
+.pf-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 22px;
+  padding: 0 9px;
+  border-radius: var(--r-pill);
+  background: color-mix(in srgb, var(--ink) 5%, transparent);
+  box-shadow: inset 0 0 0 1px var(--line);
+  font-size: var(--t-12);
+  font-weight: 500;
+  color: var(--ink-2);
+  white-space: nowrap;
+}
+
+.pf-chip + .pf-chip {
+  margin-left: -4px;
+}
+
+.pf-cols {
+  display: grid;
+  grid-template-columns: 172px 1fr;
+  height: 262px;
+  border-top: 1px solid var(--line);
+  border-bottom: 1px solid var(--line);
+}
+
+.pf-rail {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 12px 10px 12px 12px;
+  border-right: 1px solid var(--line);
+}
+
+.pf-rail button {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 32px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: var(--r-md);
+  background: transparent;
+  font-size: var(--t-13);
+  color: var(--ink-2);
+  text-align: left;
+}
+
+.pf-rail button svg {
+  width: 16px;
+  height: 16px;
+  color: var(--muted);
+}
+
+.pf-rail button:hover {
+  background: var(--hover);
+}
+
+.pf-rail button.on {
+  background: var(--surface);
+  color: var(--ink);
+  font-weight: 500;
+  box-shadow: inset 0 1px 0 var(--edge), var(--lift-1), 0 0 0 1px var(--line);
+}
+
+:root[data-theme='dark'] .pf-rail button.on {
+  background: color-mix(in srgb, var(--raised) 60%, #3a3833);
+}
+
+.pf-rail button.on svg {
+  color: var(--ink);
+}
+
+.pf-rail button.on::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  top: 8px;
+  bottom: 8px;
+  width: 3px;
+  border-radius: 2px;
+  background: var(--accent);
+}
+
+.pf-form {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  min-width: 0;
+  padding: 16px 22px;
+  overflow: auto;
+}
+
+.pf-form.solo {
+  padding: 4px 22px 20px;
+}
+
+.pf-field label {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  margin-bottom: 6px;
+  font-size: var(--t-13);
+  font-weight: 500;
+  color: var(--ink-2);
+}
+
+.pf-tip {
+  display: inline-flex;
+  color: var(--faint);
+  cursor: help;
+}
+
+.pf-tip svg {
+  width: 13px;
+  height: 13px;
+}
+
+.pf-input {
+  width: 100%;
+  height: 32px;
+  padding: 0 10px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--r-md);
+  background: var(--surface);
+  box-shadow: var(--sink);
+  font: inherit;
+  font-size: var(--t-13);
+  color: var(--ink);
+}
+
+:root[data-theme='dark'] .pf-input {
+  background: var(--sunken);
+}
+
+.pf-input.mono {
+  font-family: var(--font-mono);
+  font-size: var(--t-12);
+}
+
+.pf-input:focus {
+  border-color: var(--accent);
+  outline: 3px solid var(--focus);
+  outline-offset: 0;
+}
+
+.pf-two {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+}
+
+.pf-credentials {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+}
+
+.pf-vars {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.pf-var {
+  display: grid;
+  grid-template-columns: 1fr 1.15fr;
+  gap: 6px;
+}
+
+button.pf-add {
+  align-self: flex-start;
+}
+
+.pf-card {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 46px;
+  padding: 6px 6px 6px 10px;
+  border-radius: 10px;
+  background: var(--surface);
+  box-shadow: var(--card);
+}
+
+:root[data-theme='dark'] .pf-card {
+  background: rgba(255, 255, 255, 0.045);
+  box-shadow: inset 0 0 0 1px var(--line), inset 0 1px 0 var(--edge);
+}
+
+.pf-av.empty {
+  color: var(--faint);
+  background: color-mix(in srgb, var(--ink) 7%, transparent);
+  box-shadow: inset 0 0 0 1px var(--line);
+}
+
+.pf-av.empty svg {
+  width: 14px;
+  height: 14px;
+}
+
+.pf-av {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  font-size: var(--t-12);
+  font-weight: 600;
+  color: var(--on-brand);
+  background: var(--gloss), var(--brand-gradient);
+  box-shadow: var(--brand-edge);
+}
+
+.pf-who {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  line-height: 1.3;
+}
+
+.pf-who b {
+  font-weight: 500;
+  font-size: var(--t-13);
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.pf-who span {
+  font-size: var(--t-12);
+  color: var(--muted);
+}
+
+button.pf-signbtn svg {
+  width: 15px;
+  height: 15px;
+  color: var(--muted);
+}
+
+.pf-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  padding: 14px 22px 20px;
+}
+
+.pf-form.solo + .pf-actions {
+  padding-top: 4px;
+}
+
+/* First run: the lockup above one button (SPEC → Profiles → First run). */
+.home-setup {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 28px;
+  flex: 1;
+}
+
+/* A folder that is another profile's project: its name, the profile, and a switch. */
+.pf-dialog.conflict-dialog {
+  width: auto;
+  min-width: 380px;
+}
+
+.pf-actions.lined {
+  border-top: 1px solid var(--line);
+}
+
+/* A plugin's switch for the window's profile (SPEC → Profiles). */
+.plugin-profile {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-top: 10px;
+  font-size: var(--t-13);
+  color: var(--ink-2);
 }

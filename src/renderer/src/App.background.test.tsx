@@ -20,7 +20,7 @@ afterEach(() => {
 
 async function renderApp(): Promise<{ el: HTMLElement; emit(event: object): Promise<void>; restart: ReturnType<typeof vi.fn>; setBadge: ReturnType<typeof vi.fn> }> {
   const session = (id: string, createdAt: number, agentId = 'claude'): object => ({ id, title: id, cwd: '/project', agentId, createdAt })
-  const global = { defaultAgent: 'claude', theme: 'light', sessionOrder: 'created', turnEndSound: true, permissionMode: 'bypass' as const, externalEditor: '', mcpServers: {}, agentProfiles: [] }
+  const global = { defaultAgent: 'claude', theme: 'light', sessionOrder: 'created', turnEndSound: true, permissionMode: 'bypass' as const, externalEditor: '', mcpServers: {}, customAgents: [] }
   const listeners = new Set<(event: object) => void>()
   const restart = vi.fn(async () => {})
   const setBadge = vi.fn()

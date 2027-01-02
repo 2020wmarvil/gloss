@@ -115,7 +115,7 @@ export type OpenCodeStatus = {
   error: string | null
 }
 
-export type AgentProfileStatus = {
+export type CustomAgentStatus = {
   available: boolean
   version: string | null
   error: string | null
@@ -176,6 +176,8 @@ export type GlossEvent =
   | { type: 'worktrees'; project: string }
   /** The project list changed: one was added (from a window or a phone), or the second brain setting. */
   | { type: 'projects' }
+  /** The profiles, the current one, or an account's status changed (SPEC → Profiles). */
+  | { type: 'profiles'; state: import('./profiles').ProfilesState }
   /** `/clear` emptied the session: its messages, tool calls and threads are gone. */
   | { type: 'sessionCleared'; sessionId: string }
   | { type: 'sessionRewound'; sessionId: string }
@@ -293,12 +295,32 @@ export type GlossApi = {
   openFileLink(href: string): Promise<void>
   readMarkdownImage(src: string, cwd?: string): Promise<string>
   search(request: SearchRequest): Promise<SearchResponse>
+  /** Profiles and their accounts (SPEC → Profiles). A phone gets only state, switch and setActive. */
+  profiles: {
+    state(): Promise<import('./profiles').ProfilesState>
+    /** The window's profile (a phone's own, on a phone). */
+    switch(id: string): Promise<import('./profiles').ProfilesState>
+    setActive(profileId: string, agent: string, accountId: string): Promise<import('./profiles').ProfilesState>
+    /** A new empty profile; resolves to its id. */
+    create(name: string, color: string): Promise<string>
+    rename(id: string, name: string): Promise<import('./profiles').ProfilesState>
+    recolor(id: string, color: string): Promise<import('./profiles').ProfilesState>
+    delete(id: string): Promise<import('./profiles').ProfilesState>
+    newAccountId(profileId: string, name: string): Promise<string>
+    secrets(profileId: string, accountId: string): Promise<import('./profiles').AccountSecretsView>
+    saveAccount(profileId: string, agent: string, draft: import('./profiles').AccountDraft): Promise<import('./profiles').ProfilesState>
+    removeAccount(profileId: string, agent: string, accountId: string): Promise<import('./profiles').ProfilesState>
+    /** Runs the agent's own sign-in in a terminal, in the account's folder; resolves to its status after. */
+    signIn(profileId: string, agent: string, accountId: string): Promise<import('./profiles').AccountStatus>
+    signOut(profileId: string, agent: string, accountId: string): Promise<import('./profiles').ProfilesState>
+    accountStatus(profileId: string, agent: string, accountId: string): Promise<import('./profiles').AccountStatus>
+  }
   agents: {
     list(): Promise<AgentInfo[]>
     /** Each agent's plan limits as last reported while Gloss runs, without windows that have reset. */
     rateLimits(): Promise<Record<string, RateLimit[]>>
     testOpenCode(executable: string): Promise<OpenCodeStatus>
-    testProfile(profile: import('./agentProfiles').AgentProfile): Promise<AgentProfileStatus>
+    testCustom(agent: import('./customAgents').CustomAgent): Promise<CustomAgentStatus>
   }
   projects: {
     list(): Promise<Project[]>
@@ -560,7 +582,7 @@ export const IPC = {
   agentsList: 'gloss:agents:list',
   agentsRateLimits: 'gloss:agents:rateLimits',
   agentsTestOpenCode: 'gloss:agents:testOpenCode',
-  agentsTestProfile: 'gloss:agents:testProfile',
+  agentsTestCustom: 'gloss:agents:testCustom',
   projectsList: 'gloss:projects:list',
   projectsOpen: 'gloss:projects:open',
   projectsAgentSessions: 'gloss:projects:agentSessions',
@@ -655,5 +677,19 @@ export const IPC = {
   phonePair: 'gloss:phone:pair',
   phoneCancelPairing: 'gloss:phone:cancelPairing',
   phoneRemoveDevice: 'gloss:phone:removeDevice',
+  profilesState: 'gloss:profiles:state',
+  profilesSwitch: 'gloss:profiles:switch',
+  profilesSetActive: 'gloss:profiles:setActive',
+  profilesCreate: 'gloss:profiles:create',
+  profilesRename: 'gloss:profiles:rename',
+  profilesRecolor: 'gloss:profiles:recolor',
+  profilesDelete: 'gloss:profiles:delete',
+  profilesNewAccountId: 'gloss:profiles:newAccountId',
+  profilesSecrets: 'gloss:profiles:secrets',
+  profilesSaveAccount: 'gloss:profiles:saveAccount',
+  profilesRemoveAccount: 'gloss:profiles:removeAccount',
+  profilesSignIn: 'gloss:profiles:signIn',
+  profilesSignOut: 'gloss:profiles:signOut',
+  profilesAccountStatus: 'gloss:profiles:accountStatus',
   event: 'gloss:event'
 } as const
