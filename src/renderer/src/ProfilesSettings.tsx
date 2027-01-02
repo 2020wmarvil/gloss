@@ -3,10 +3,10 @@
 // sidebar's profile menu. Every change goes through the main process, which writes settings.json
 // and credentials.json.
 import { useEffect, useRef, useState } from 'react'
-import { Braces, Check, ChevronDown, ChevronRight, Cloud, KeyRound, Pencil, Plus, User } from 'lucide-react'
+import { Braces, Check, ChevronDown, ChevronRight, Cloud, Info, KeyRound, Pencil, Plus, User } from 'lucide-react'
 import { ColorPicker, PRESET_COLORS } from './ColorPicker'
 import {
-  accountKinds, accountNameProblem, cloudProviders, SECRET_NAME,
+  accountKinds, accountNameProblem, cloudProviders, cloudTakesModels, gatewayUrlOk, MODEL_ID, SECRET_NAME,
   type Account, type AccountKind, type AccountStatus, type CloudProvider, type Profile, type ProfilesState
 } from '@shared/profiles'
 import type { AgentInfo } from '@shared/types'
@@ -21,10 +21,20 @@ const PROVIDERS: { value: CloudProvider; label: string }[] = [
   { value: 'bedrock', label: 'Amazon Bedrock' },
   { value: 'vertex', label: 'Google Vertex AI' },
   { value: 'foundry', label: 'Microsoft Foundry' },
-  { value: 'azure', label: 'Azure OpenAI' }
+  { value: 'azure', label: 'Azure OpenAI' },
+  { value: 'gateway', label: 'OpenAI-compatible gateway' }
 ]
-/** A Vertex region's placeholder: Claude's models live in a region, OpenAI's on Vertex default to the global location. */
-const VERTEX_REGION: Record<string, string> = { claude: 'us-east5', codex: 'global' }
+/** A Vertex region's placeholder: Claude's models live in a region, OpenAI's and open models on Vertex default to the global location. */
+const VERTEX_REGION: Record<string, string> = { claude: 'us-east5', codex: 'global', opencode: 'global' }
+/** Example model ids for the Models field, by provider. */
+const MODELS_EXAMPLE: Partial<Record<CloudProvider, string>> = {
+  bedrock: 'zai.glm-5, deepseek.v3.2', azure: 'DeepSeek-V3.2, Kimi-K2', gateway: 'glm-5, deepseek-v3.2'
+}
+
+/** The Models field's text as a list: split at commas and whitespace. */
+function modelList(text: string): string[] {
+  return text.split(/[\s,]+/).filter(Boolean)
+}
 
 /** What an account row says under its name: its login, or what it uses. */
 export function accountWho(account: Account, status: AccountStatus | undefined): string {
@@ -32,9 +42,15 @@ export function accountWho(account: Account, status: AccountStatus | undefined):
   if (account.kind === 'apiKey') return account.keyEnv ? `Key from ${account.keyEnv}` : status?.hasKey === false ? 'No key' : 'API key'
   if (account.kind === 'cloud') {
     const provider = PROVIDERS.find((p) => p.value === account.provider)?.label ?? 'Cloud'
-    if (account.provider === 'bedrock') return `${provider} · ${account.awsProfile ? `AWS profile ${account.awsProfile}` : 'API key'} · ${account.region ?? ''}`
-    if (account.provider === 'vertex') return `${provider} · ${account.project ?? ''} · ${account.region ?? ''}`
-    if (account.provider === 'azure') return `${provider} · ${account.resource ?? ''} · ${account.deployment ?? ''}`
+    const model = account.models?.length ? ` · ${account.models[0]}${account.models.length > 1 ? ` +${account.models.length - 1}` : ''}` : ''
+    if (account.provider === 'bedrock') return `${provider} · ${account.awsProfile ? `AWS profile ${account.awsProfile}` : 'API key'} · ${account.region ?? ''}${model}`
+    if (account.provider === 'vertex') return `${provider} · ${account.project ?? ''} · ${account.region ?? ''}${model}`
+    if (account.provider === 'azure') return `${provider} · ${account.resource ?? ''}${account.deployment ? ` · ${account.deployment}` : ''}${model}`
+    if (account.provider === 'gateway') {
+      let host = account.url ?? ''
+      try { host = new URL(host).host } catch { /* Shown as saved. */ }
+      return `${provider} · ${host}${model}`
+    }
     return `${provider} · ${account.resource ?? ''}`
   }
   const n = account.variables?.length ?? 0
@@ -345,10 +361,16 @@ export function AccountDialog(props: {
   const [name, setName] = useState(account?.name ?? props.agentName)
   const [kind, setKind] = useState<AccountKind>(account?.kind ?? kinds[0])
   const [id, setId] = useState<string | null>(account?.id ?? null)
-  const [provider, setProvider] = useState<CloudProvider>(account?.provider ?? 'bedrock')
+  const [provider, setProvider] = useState<CloudProvider>(account?.provider ?? providers[0]?.value ?? 'bedrock')
   const azure = provider === 'foundry' || provider === 'azure'
   const [region, setRegion] = useState(account?.region ?? '')
-  const [bedrockAuth, setBedrockAuth] = useState<'profile' | 'key'>(account && account.provider === 'bedrock' && !account.awsProfile ? 'key' : 'profile')
+  // Antigravity reaches Bedrock through its OpenAI-compatible endpoint, which takes an API key only.
+  const bedrockKeyOnly = agent === 'antigravity'
+  const [bedrockChoice, setBedrockAuth] = useState<'profile' | 'key'>(account && account.provider === 'bedrock' && !account.awsProfile ? 'key' : 'profile')
+  const bedrockAuth = bedrockKeyOnly ? 'key' : bedrockChoice
+  const takesModels = cloudTakesModels(agent, provider)
+  const [url, setUrl] = useState(account?.url ?? '')
+  const [models, setModels] = useState((account?.models ?? []).join(', '))
   const [awsProfile, setAwsProfile] = useState(account?.awsProfile ?? '')
   const [project, setProject] = useState(account?.project ?? '')
   const [resource, setResource] = useState(account?.resource ?? '')
@@ -386,12 +408,17 @@ export function AccountDialog(props: {
   const formProblem = ((): string | null => {
     if (kind === 'apiKey' && !key.trim() && !(editing && account?.kind === 'apiKey' && (hasKey || account.keyEnv))) return 'Enter the API key'
     if (kind === 'cloud') {
-      if (!azure && !region.trim()) return 'Enter a region'
+      if (!azure && provider !== 'gateway' && !region.trim()) return 'Enter a region'
       if (provider === 'vertex' && !project.trim()) return 'Enter a Google Cloud project'
       if (azure && !resource.trim()) return 'Enter an Azure resource'
       if (provider === 'azure' && /^http:/i.test(resource.trim())) return 'The endpoint must start with https://'
-      if (provider === 'azure' && !deployment.trim()) return 'Enter the deployment'
-      if (provider === 'azure' && !key.trim() && !(editing && hasKey)) return 'Enter the API key'
+      if (provider === 'azure' && agent === 'codex' && !deployment.trim()) return 'Enter the deployment'
+      if (provider === 'gateway' && !url.trim()) return 'Enter the gateway URL'
+      if (provider === 'gateway' && !gatewayUrlOk(url.trim())) return 'The URL must start with https:// (http only for this machine)'
+      if (takesModels && modelList(models).some((m) => !MODEL_ID.test(m))) return 'Model ids have no spaces or commas'
+      if (takesModels && new Set(modelList(models)).size !== modelList(models).length) return 'A model is listed twice'
+      if (takesModels && !modelList(models).length) return agent === 'antigravity' ? 'List at least one model' : 'List at least one deployment'
+      if ((provider === 'azure' || provider === 'gateway') && !key.trim() && !(editing && hasKey)) return 'Enter the API key'
       if (provider === 'bedrock' && bedrockAuth === 'profile' && !awsProfile.trim()) return 'Enter an AWS profile'
       if (provider === 'bedrock' && bedrockAuth === 'key' && !key.trim() && !(editing && hasKey)) return 'Enter the API key'
     }
@@ -443,8 +470,10 @@ export function AccountDialog(props: {
       if (!azure) base.region = region.trim()
       if (provider === 'vertex') base.project = project.trim()
       if (azure) base.resource = resource.trim()
-      if (provider === 'azure') base.deployment = deployment.trim()
+      if (provider === 'azure' && agent === 'codex') base.deployment = deployment.trim()
       if (provider === 'bedrock' && bedrockAuth === 'profile') base.awsProfile = awsProfile.trim()
+      if (provider === 'gateway') base.url = url.trim()
+      if (takesModels && modelList(models).length) base.models = modelList(models)
     }
     const typedKey = key.trim() && (kind === 'apiKey' || (kind === 'cloud' && provider !== 'vertex' && !(provider === 'bedrock' && bedrockAuth === 'profile'))) ? key.trim() : undefined
     const variables = kind === 'env'
@@ -470,8 +499,11 @@ export function AccountDialog(props: {
     }
   }
 
-  const field = (label: string, control: React.JSX.Element, htmlFor?: string): React.JSX.Element => (
-    <div className="pf-field"><label htmlFor={htmlFor}>{label}</label>{control}</div>
+  const field = (label: string, control: React.JSX.Element, htmlFor?: string, tip?: string): React.JSX.Element => (
+    <div className="pf-field">
+      <label htmlFor={htmlFor}>{label}{tip && <span className="pf-tip" title={tip} aria-label={tip}><Info aria-hidden /></span>}</label>
+      {control}
+    </div>
   )
   const keyField = (label: string): React.JSX.Element => field(label, (
     <input id="pf-key" className="pf-input mono" type="password" autoComplete="off" spellCheck={false} value={key}
@@ -506,13 +538,16 @@ export function AccountDialog(props: {
           {azure
             ? field('Resource', <input id="pf-resource" className="pf-input" spellCheck={false} value={resource} onChange={(e) => setResource(e.target.value)}
                 placeholder={provider === 'azure' ? 'Name or https:// endpoint' : ''} />, 'pf-resource')
-            : field(provider === 'vertex' && agent === 'codex' ? 'Location' : 'Region', <input id="pf-region" className="pf-input" spellCheck={false}
+            : provider === 'gateway'
+              ? field('URL', <input id="pf-url" className="pf-input mono" spellCheck={false} placeholder="https://gateway.example.com" value={url} onChange={(e) => setUrl(e.target.value)} />, 'pf-url')
+              : field(provider === 'vertex' && agent !== 'claude' ? 'Location' : 'Region', <input id="pf-region" className="pf-input" spellCheck={false}
                 placeholder={provider === 'bedrock' ? 'us-east-1' : VERTEX_REGION[agent] ?? 'us-east5'} value={region} onChange={(e) => setRegion(e.target.value)} />, 'pf-region')}
         </div>
         {provider === 'vertex' && field('Project', <input id="pf-project" className="pf-input" spellCheck={false} value={project} onChange={(e) => setProject(e.target.value)} />, 'pf-project')}
         {provider === 'vertex' && <p className="pf-help">Signs in with your Google Cloud login: run <code>gcloud auth application-default login</code> once.</p>}
-        {provider === 'azure' && field('Deployment', <input id="pf-deployment" className="pf-input" spellCheck={false} placeholder="The model deployment's name" value={deployment} onChange={(e) => setDeployment(e.target.value)} />, 'pf-deployment')}
-        {provider === 'bedrock' && field('Credentials', (
+        {provider === 'azure' && agent === 'codex' && field('Deployment', <input id="pf-deployment" className="pf-input" spellCheck={false} placeholder="The model deployment's name" value={deployment} onChange={(e) => setDeployment(e.target.value)} />, 'pf-deployment')}
+        {provider === 'bedrock' && bedrockKeyOnly && keyField('API key')}
+        {provider === 'bedrock' && !bedrockKeyOnly && field('Credentials', (
           <div className="pf-credentials">
             <Segmented id="pf-bedrock-auth" ariaLabel="Credentials" value={bedrockAuth}
               options={[{ value: 'profile', label: 'AWS profile' }, { value: 'key', label: 'API key' }]} onChange={(v) => setBedrockAuth(v as 'profile' | 'key')} />
@@ -522,7 +557,12 @@ export function AccountDialog(props: {
                   placeholder={editing && hasKey ? 'Stored. Type a new key to replace it.' : ''} onChange={(e) => setKey(e.target.value)} />}
           </div>
         ))}
-        {azure && keyField('API key')}
+        {(azure || provider === 'gateway') && keyField('API key')}
+        {takesModels && field(agent === 'antigravity' ? 'Models' : 'Deployments', (
+          <input id="pf-models" className="pf-input mono" spellCheck={false} value={models} onChange={(e) => setModels(e.target.value)} placeholder={MODELS_EXAMPLE[provider] ?? ''} />
+        ), 'pf-models', agent === 'antigravity'
+          ? 'Antigravity offers only these models. The first also runs its subagents and names conversations.'
+          : 'Your Azure deployment names. The first is the default and names conversations.')}
       </>
     )
     return field('Variables', (

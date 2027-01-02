@@ -9023,11 +9023,24 @@ button.pf-delete:disabled {
 }
 
 .pf-field label {
-  display: block;
+  display: flex;
+  align-items: center;
+  gap: 5px;
   margin-bottom: 6px;
   font-size: var(--t-13);
   font-weight: 500;
   color: var(--ink-2);
+}
+
+.pf-tip {
+  display: inline-flex;
+  color: var(--faint);
+  cursor: help;
+}
+
+.pf-tip svg {
+  width: 13px;
+  height: 13px;
 }
 
 .pf-input {

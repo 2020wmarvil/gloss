@@ -34,7 +34,7 @@ describe('profilesError', () => {
   it('checks kinds per agent', () => {
     const p = base()
     p[0].agents.opencode.accounts[0].kind = 'apiKey'
-    expect(profilesError(p)).toMatch(/kind must be one of env/)
+    expect(profilesError(p)).toMatch(/kind must be one of cloud, env/)
   })
 
   it('needs an active account that exists, and unique names', () => {
@@ -72,6 +72,31 @@ describe('profilesError', () => {
     const claude = base()
     claude[0].agents.claude.accounts[2] = { id: 'az', name: 'Azure', kind: 'cloud', provider: 'azure', resource: 'acme', deployment: 'd' }
     expect(profilesError(claude)).toMatch(/bedrock, vertex or foundry/)
+  })
+
+  it('takes Antigravity\'s and OpenCode\'s clouds, with models for Antigravity and OpenCode\'s Azure', () => {
+    const withAgent = (agent: string, account: Record<string, unknown>): ReturnType<typeof base> => {
+      const p = base()
+      p[0].agents[agent] = { active: 'x', accounts: [{ id: 'x', name: 'Cloud', kind: 'cloud', ...account } as never] }
+      return p
+    }
+    expect(profilesError(withAgent('antigravity', { provider: 'bedrock', region: 'us-east-1', models: ['zai.glm-5'] }))).toBeNull()
+    expect(profilesError(withAgent('antigravity', { provider: 'bedrock', region: 'us-east-1' }))).toMatch(/at least one model/)
+    expect(profilesError(withAgent('antigravity', { provider: 'bedrock', region: 'us-east-1', awsProfile: 'dev', models: ['m'] }))).toMatch(/API key, not an AWS profile/)
+    expect(profilesError(withAgent('antigravity', { provider: 'azure', resource: 'acme', models: ['d'] }))).toBeNull()
+    expect(profilesError(withAgent('antigravity', { provider: 'azure', resource: 'acme', deployment: 'd', models: ['d'] }))).toMatch(/deployment is only/)
+    expect(profilesError(withAgent('antigravity', { provider: 'gateway', url: 'https://gw.example.com', models: ['m'] }))).toBeNull()
+    expect(profilesError(withAgent('antigravity', { provider: 'gateway', url: 'http://127.0.0.1:4000', models: ['m'] }))).toBeNull()
+    expect(profilesError(withAgent('antigravity', { provider: 'gateway', url: 'http://gw.example.com', models: ['m'] }))).toMatch(/https/)
+    expect(profilesError(withAgent('antigravity', { provider: 'vertex', project: 'p', region: 'global', models: ['m'] }))).toMatch(/bedrock, azure or gateway/)
+    expect(profilesError(withAgent('antigravity', { provider: 'gateway', url: 'https://gw', models: ['a b'] }))).toMatch(/model ids/)
+    expect(profilesError(withAgent('opencode', { provider: 'vertex', project: 'p', region: 'global' }))).toBeNull()
+    expect(profilesError(withAgent('opencode', { provider: 'bedrock', region: 'us-east-1', models: ['zai.glm-5'] }))).toMatch(/models are only/)
+    expect(profilesError(withAgent('opencode', { provider: 'azure', resource: 'acme', models: ['deepseek-v3.2'] }))).toBeNull()
+    expect(profilesError(withAgent('opencode', { provider: 'azure', resource: 'acme' }))).toMatch(/at least one deployment/)
+    expect(profilesError(withAgent('opencode', { provider: 'azure', resource: 'acme', models: ['deepseek-v3.2', 'deepseek-v3.2'] }))).toMatch(/listed twice/)
+    expect(profilesError(withAgent('opencode', { provider: 'gateway', url: 'https://gw', models: ['m'] }))).toMatch(/bedrock, vertex or azure/)
+    expect(profilesError(withAgent('codex', { provider: 'bedrock', region: 'us-east-1', models: ['m'] }))).toMatch(/models are only/)
   })
 })
 

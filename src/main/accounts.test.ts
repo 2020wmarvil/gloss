@@ -2,7 +2,7 @@ import { mkdirSync, mkdtempSync, readFileSync, writeFileSync, existsSync } from 
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { Accounts, azureCodexConfig, withAccountEnv } from './accounts'
+import { Accounts, azureCodexConfig, azureGatewayUrl, azureOpenCodeBase, mergeOpenCodeConfig, openCodeCloudConfig, withAccountEnv } from './accounts'
 import type { Account, Profile } from '../shared/profiles'
 
 const temp = (): string => mkdtempSync(join(tmpdir(), 'gloss-accounts-'))
@@ -128,6 +128,77 @@ describe('Accounts', () => {
     expect(Object.keys(merged.model_providers)).toEqual(['local', 'azure'])
     expect(JSON.parse(withAccountEnv({ CODEX_CONFIG: 'not json' }, { set: {}, unset: [], codexConfig: { model: 'd' } }).CODEX_CONFIG!)).toEqual({ model: 'd' })
     expect(withAccountEnv({ CODEX_CONFIG: own }, { set: {}, unset: [] }).CODEX_CONFIG).toBe(own)
+  })
+
+  it('points Antigravity\'s model gateway at the cloud\'s Chat Completions', () => {
+    const accounts = new Accounts({ dataDir: temp(), home: temp(), env: {} })
+    const p = work()
+    p.agents.antigravity = { active: 'br', accounts: [
+      { id: 'br', name: 'Bedrock', kind: 'cloud', provider: 'bedrock', region: 'us-east-1', models: ['zai.glm-5', 'deepseek.v3.2'] },
+      { id: 'az', name: 'Azure', kind: 'cloud', provider: 'azure', resource: 'acme-ai', models: ['DeepSeek-V3.2'] },
+      { id: 'gw', name: 'Gateway', kind: 'cloud', provider: 'gateway', url: 'https://llm.example.com/', models: ['glm'] },
+      { id: 'env', name: 'Variables', kind: 'env' }
+    ] }
+    const br = accounts.environment(p, 'antigravity', acct(p, 'antigravity', 'br'), { key: 'bedrock-key' })
+    expect(br.set).toEqual({
+      AGY_LLM_GATEWAY_URL: 'https://bedrock-mantle.us-east-1.api.aws', AGY_LLM_GATEWAY_API_KEY: 'bedrock-key',
+      AGY_LLM_GATEWAY_WIRE_PROTOCOL: 'openai', AGY_LLM_GATEWAY_MODELS: 'zai.glm-5,deepseek.v3.2',
+      AGY_LLM_GATEWAY_TIER_FLASH_LITE: 'zai.glm-5', AGY_LLM_GATEWAY_TIER_FLASH: 'zai.glm-5', AGY_LLM_GATEWAY_TIER_PRO: 'zai.glm-5'
+    })
+    expect(br.unset).toContain('AGY_LLM_GATEWAY_HEADERS')
+    expect(() => accounts.environment(p, 'antigravity', acct(p, 'antigravity', 'br'), {})).toThrow(/has no key/)
+    expect(accounts.environment(p, 'antigravity', acct(p, 'antigravity', 'az'), { key: 'k' }).set).toMatchObject({
+      AGY_LLM_GATEWAY_URL: 'https://acme-ai.openai.azure.com/openai', AGY_LLM_GATEWAY_HEADERS: 'api-key: k', AGY_LLM_GATEWAY_MODELS: 'DeepSeek-V3.2'
+    })
+    expect(accounts.environment(p, 'antigravity', acct(p, 'antigravity', 'gw'), { key: 'k' }).set.AGY_LLM_GATEWAY_URL).toBe('https://llm.example.com')
+    // An env account keeps a gateway set in Gloss's own environment.
+    expect(accounts.environment(p, 'antigravity', acct(p, 'antigravity', 'env'), {}).unset).toEqual([])
+    expect(azureGatewayUrl('https://acme.services.ai.azure.com/openai/v1')).toBe('https://acme.services.ai.azure.com/openai')
+  })
+
+  it('builds OpenCode cloud environments and settings', () => {
+    const accounts = new Accounts({ dataDir: temp(), home: temp(), env: {} })
+    const p = work()
+    p.agents.opencode.accounts.push(
+      { id: 'br', name: 'Bedrock', kind: 'cloud', provider: 'bedrock', region: 'us-east-1' },
+      { id: 'brp', name: 'Bedrock SSO', kind: 'cloud', provider: 'bedrock', region: 'us-west-2', awsProfile: 'dev' },
+      { id: 'vx', name: 'Vertex', kind: 'cloud', provider: 'vertex', region: 'global', project: 'acme' },
+      { id: 'az', name: 'Azure', kind: 'cloud', provider: 'azure', resource: 'acme-ai', models: ['deepseek-v3.2'] },
+      { id: 'azu', name: 'Azure URL', kind: 'cloud', provider: 'azure', resource: 'https://acme.services.ai.azure.com', models: ['d'] }
+    )
+    const br = accounts.environment(p, 'opencode', acct(p, 'opencode', 'br'), { key: 'bt' })
+    expect(br.set).toEqual({ AWS_REGION: 'us-east-1', AWS_BEARER_TOKEN_BEDROCK: 'bt' })
+    expect(br.openCodeConfig).toEqual({ enabled_providers: ['amazon-bedrock'] })
+    expect(br.unset).toEqual(expect.arrayContaining(['AWS_PROFILE', 'AZURE_API_KEY']))
+    const brp = accounts.environment(p, 'opencode', acct(p, 'opencode', 'brp'), {})
+    expect(brp.set).toEqual({ AWS_REGION: 'us-west-2', AWS_PROFILE: 'dev' })
+    expect(brp.openCodeConfig).toEqual({ enabled_providers: ['amazon-bedrock'] })
+    expect(accounts.environment(p, 'opencode', acct(p, 'opencode', 'vx'), {}).set).toEqual({ GOOGLE_CLOUD_PROJECT: 'acme', VERTEX_LOCATION: 'global' })
+    const az = accounts.environment(p, 'opencode', acct(p, 'opencode', 'az'), { key: 'azk' })
+    expect(az.set).toEqual({ AZURE_RESOURCE_NAME: 'acme-ai', AZURE_API_KEY: 'azk' })
+    expect(az.openCodeConfig).toEqual({
+      enabled_providers: ['azure'], model: 'azure/deepseek-v3.2', small_model: 'azure/deepseek-v3.2',
+      provider: { azure: { options: { useCompletionUrls: true }, models: { 'deepseek-v3.2': {} } } }
+    })
+    const azu = accounts.environment(p, 'opencode', acct(p, 'opencode', 'azu'), { key: 'azk' })
+    expect(azu.set).toEqual({ AZURE_API_KEY: 'azk' })
+    expect(openCodeCloudConfig(acct(p, 'opencode', 'azu')).provider).toEqual({ azure: { options: { useCompletionUrls: true, baseURL: 'https://acme.services.ai.azure.com/openai/v1' }, models: { d: {} } } })
+    expect(azureOpenCodeBase('https://acme.openai.azure.com/openai/v1/')).toBe('https://acme.openai.azure.com/openai')
+    expect(azureOpenCodeBase('https://acme.openai.azure.com')).toBe('https://acme.openai.azure.com/openai')
+  })
+
+  it('merges OpenCode settings into the ones Gloss built', () => {
+    const gloss = JSON.stringify({ instructions: ['/g.md'], skills: ['/s'], agents: { a: {} }, provider: { azure: { options: { headers: { x: '1' } } } } })
+    const env = withAccountEnv({ OPENCODE_CONFIG_CONTENT: gloss }, { set: {}, unset: [], openCodeConfig: { enabled_providers: ['azure'], provider: { azure: { options: { useCompletionUrls: true } } } } })
+    expect(JSON.parse(env.OPENCODE_CONFIG_CONTENT!)).toEqual({
+      instructions: ['/g.md'], skills: ['/s'], agents: { a: {} }, enabled_providers: ['azure'],
+      provider: { azure: { options: { headers: { x: '1' }, useCompletionUrls: true } } }
+    })
+    // An env account's own OPENCODE_CONFIG_CONTENT is merged, not put in place of Gloss's.
+    const own = withAccountEnv({ OPENCODE_CONFIG_CONTENT: gloss }, { set: { OPENCODE_CONFIG_CONTENT: JSON.stringify({ instructions: ['/mine.md'], model: 'x/y' }) }, unset: [] })
+    expect(JSON.parse(own.OPENCODE_CONFIG_CONTENT!)).toMatchObject({ instructions: ['/g.md', '/mine.md'], skills: ['/s'], model: 'x/y' })
+    expect(() => withAccountEnv({ OPENCODE_CONFIG_CONTENT: gloss }, { set: { OPENCODE_CONFIG_CONTENT: 'nope' }, unset: [] })).toThrow(/must be a JSON object/)
+    expect(mergeOpenCodeConfig({ plugin: ['a'] }, { plugin: ['a', 'b'] })).toEqual({ plugin: ['a', 'b'] })
   })
 
   it('applies an account environment', () => {

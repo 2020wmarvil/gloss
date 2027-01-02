@@ -8,13 +8,37 @@ import { mcpError, type McpServer } from './mcp'
 
 export type AccountKind = 'subscription' | 'apiKey' | 'cloud' | 'env'
 
-export type CloudProvider = 'bedrock' | 'vertex' | 'foundry' | 'azure'
+export type CloudProvider = 'bedrock' | 'vertex' | 'foundry' | 'azure' | 'gateway'
 
-/** The clouds each agent's cloud accounts can use: Claude Code's own three, and Codex's built-in Bedrock and Vertex providers plus Azure OpenAI. */
+/**
+ * The clouds each agent's cloud accounts can use: Claude Code's own three; Codex's built-in Bedrock
+ * and Vertex providers plus Azure OpenAI; OpenCode's Bedrock, Vertex and Azure providers; and
+ * Antigravity's model gateway pointed at Bedrock's or Azure's Chat Completions, or any
+ * OpenAI-compatible gateway.
+ */
 export function cloudProviders(agent: string): readonly CloudProvider[] {
   if (agent === 'claude') return ['bedrock', 'vertex', 'foundry']
   if (agent === 'codex') return ['bedrock', 'vertex', 'azure']
+  if (agent === 'opencode') return ['bedrock', 'vertex', 'azure']
+  if (agent === 'antigravity') return ['bedrock', 'azure', 'gateway']
   return []
+}
+
+/**
+ * Whether the agent's cloud accounts on this provider list their models: Antigravity has no
+ * catalog of its own, and Azure's deployment names can't be looked up with a key. The first is
+ * the default. OpenCode knows Bedrock's and Vertex's models itself.
+ */
+export function cloudTakesModels(agent: string, provider: string | undefined): boolean {
+  return agent === 'antigravity' || (agent === 'opencode' && provider === 'azure')
+}
+
+/** A gateway URL Antigravity accepts: https, or plain http on this machine. */
+export function gatewayUrlOk(url: string): boolean {
+  let u: URL
+  try { u = new URL(url) } catch { return false }
+  if (u.protocol === 'https:') return true
+  return u.protocol === 'http:' && /^(localhost|127(\.\d{1,3}){3}|\[::1\])$/i.test(u.hostname)
 }
 
 export type Account = {
@@ -40,6 +64,10 @@ export type Account = {
   resource?: string
   /** cloud, Azure OpenAI: the deployment Codex uses as its model. */
   deployment?: string
+  /** cloud, Antigravity's OpenAI-compatible gateway: its base URL. */
+  url?: string
+  /** cloud, Antigravity and OpenCode's Azure: the models to offer (the cloud's model ids, or Azure deployments); the first is the default. */
+  models?: string[]
   /** env: the variables' names; their values are in credentials.json. */
   variables?: string[]
 }
@@ -92,17 +120,20 @@ export const BUILT_IN_AGENTS = ['claude', 'codex', 'antigravity', 'opencode'] as
 export const ID = /^[a-z0-9][a-z0-9-]{0,63}$/
 const COLOR = /^#[0-9a-fA-F]{6}$/
 const ENV_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/
+/** A cloud model id or deployment name: no spaces or commas (Antigravity takes them as a comma-separated list). */
+export const MODEL_ID = /^[^\s,]+$/
 /** Names that look like they hold a secret; the UI masks their values (display only). */
 export const SECRET_NAME = /KEY|TOKEN|SECRET|PASSWORD/i
 
 /**
- * The kinds of account each agent takes. OpenCode and custom agents manage their providers in
- * their own config, so they take variables only. Antigravity's subscription and cloud accounts
- * aren't built yet.
+ * The kinds of account each agent takes. Antigravity and OpenCode take cloud accounts beside
+ * variables; custom agents manage their providers in their own config, so they take variables
+ * only. Antigravity's subscription accounts aren't built yet.
  */
 export function accountKinds(agent: string): readonly AccountKind[] {
   if (agent === 'claude') return ['subscription', 'apiKey', 'cloud', 'env']
   if (agent === 'codex') return ['subscription', 'apiKey', 'cloud', 'env']
+  if (agent === 'antigravity' || agent === 'opencode') return ['cloud', 'env']
   return ['env']
 }
 
@@ -125,19 +156,29 @@ function accountError(agent: string, value: unknown): string | null {
   if ('apiKey' in a || 'env' in a || 'key' in a || 'token' in a) return `account ${a.id}: secrets belong in credentials.json, not settings.json`
   if (a.native !== undefined && typeof a.native !== 'boolean') return `account ${a.id}: native must be true or false`
   if (a.native && a.kind !== 'subscription' && accountKinds(agent).includes('subscription')) return `account ${a.id}: only a subscription account can be native`
-  for (const key of ['region', 'awsProfile', 'project', 'resource', 'deployment']) if (!optionalString(a, key)) return `account ${a.id}: ${key} must be a non-empty string`
+  for (const key of ['region', 'awsProfile', 'project', 'resource', 'deployment', 'url']) if (!optionalString(a, key)) return `account ${a.id}: ${key} must be a non-empty string`
   if (a.keyEnv !== undefined && (typeof a.keyEnv !== 'string' || !ENV_NAME.test(a.keyEnv))) return `account ${a.id}: keyEnv must be a variable name`
   if (a.kind === 'cloud') {
     const providers = cloudProviders(agent)
     if (!providers.includes(a.provider as CloudProvider)) return `account ${a.id}: provider must be ${providers.slice(0, -1).join(', ')} or ${providers.at(-1)}`
     const azure = a.provider === 'foundry' || a.provider === 'azure'
-    if (!azure && typeof a.region !== 'string') return `account ${a.id}: enter a region`
+    if (!azure && a.provider !== 'gateway' && typeof a.region !== 'string') return `account ${a.id}: enter a region`
     if (a.provider === 'vertex' && typeof a.project !== 'string') return `account ${a.id}: enter a Google Cloud project`
     if (azure && typeof a.resource !== 'string') return `account ${a.id}: enter an Azure resource`
-    if (a.provider === 'azure' && typeof a.deployment !== 'string') return `account ${a.id}: enter the Azure deployment`
+    if (a.provider === 'azure' && agent === 'codex' && typeof a.deployment !== 'string') return `account ${a.id}: enter the Azure deployment`
     if (a.provider === 'azure' && /^https?:/i.test(a.resource as string) && !/^https:\/\/[^\s/]+/i.test(a.resource as string)) return `account ${a.id}: the Azure endpoint must be an https URL`
+    if (a.provider === 'gateway' && typeof a.url !== 'string') return `account ${a.id}: enter the gateway URL`
+    if (a.provider === 'gateway' && !gatewayUrlOk(a.url as string)) return `account ${a.id}: the gateway URL must be https (plain http only on this machine)`
+    if (agent === 'antigravity' && a.awsProfile !== undefined) return `account ${a.id}: Antigravity's Bedrock accounts take an API key, not an AWS profile`
+    if (cloudTakesModels(agent, a.provider as string) && !Array.isArray(a.models)) return `account ${a.id}: list at least one ${agent === 'antigravity' ? 'model' : 'deployment'}`
   } else if (a.provider !== undefined) return `account ${a.id}: provider is only for cloud accounts`
-  if (a.deployment !== undefined && a.provider !== 'azure') return `account ${a.id}: deployment is only for Azure OpenAI accounts`
+  if (a.deployment !== undefined && !(a.provider === 'azure' && agent === 'codex')) return `account ${a.id}: deployment is only for Codex's Azure OpenAI accounts`
+  if (a.url !== undefined && a.provider !== 'gateway') return `account ${a.id}: url is only for gateway accounts`
+  if (a.models !== undefined) {
+    if (a.kind !== 'cloud' || !cloudTakesModels(agent, a.provider as string)) return `account ${a.id}: models are only for Antigravity's cloud accounts and OpenCode's Azure accounts`
+    if (!Array.isArray(a.models) || a.models.length === 0 || a.models.some((m) => typeof m !== 'string' || !MODEL_ID.test(m))) return `account ${a.id}: models must be a list of model ids (no spaces or commas)`
+    if (new Set(a.models).size !== a.models.length) return `account ${a.id}: a model is listed twice`
+  }
   if (a.variables !== undefined) {
     if (a.kind !== 'env') return `account ${a.id}: variables are only for env accounts`
     if (!Array.isArray(a.variables) || a.variables.some((v) => typeof v !== 'string' || !ENV_NAME.test(v))) return `account ${a.id}: variables must be a list of variable names`
@@ -246,12 +287,14 @@ export const profilesSchema = {
                   kind: { enum: ['subscription', 'apiKey', 'cloud', 'env'] },
                   native: { type: 'boolean', description: "Uses the agent's own login and history folder." },
                   keyEnv: { type: 'string', pattern: ENV_NAME.source, description: "A variable in Gloss's environment holding the key, instead of credentials.json." },
-                  provider: { enum: ['bedrock', 'vertex', 'foundry', 'azure'], description: 'Claude Code: bedrock, vertex or foundry. Codex: bedrock, vertex or azure.' },
+                  provider: { enum: ['bedrock', 'vertex', 'foundry', 'azure', 'gateway'], description: 'Claude Code: bedrock, vertex or foundry. Codex and OpenCode: bedrock, vertex or azure. Antigravity: bedrock, azure or gateway.' },
                   region: { type: 'string' },
                   awsProfile: { type: 'string' },
                   project: { type: 'string' },
                   resource: { type: 'string' },
                   deployment: { type: 'string', description: 'Azure OpenAI (Codex): the deployment used as the model.' },
+                  url: { type: 'string', description: "Antigravity's gateway accounts: the OpenAI-compatible base URL (https, or http on this machine)." },
+                  models: { type: 'array', items: { type: 'string', pattern: MODEL_ID.source }, description: "Required for Antigravity's cloud accounts and OpenCode's Azure accounts, and only for those: model ids (Azure: deployment names) to offer; the first is the default." },
                   variables: { type: 'array', items: { type: 'string', pattern: ENV_NAME.source }, description: 'Variable names; their values are in credentials.json.' }
                 }
               }

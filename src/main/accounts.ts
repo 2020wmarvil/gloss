@@ -56,6 +56,21 @@ const FOLDER_AGENTS: Record<string, FolderAgent> = {
   }
 }
 
+/**
+ * Provider variables of the agents without a config folder, dropped from Gloss's environment for
+ * their cloud accounts (an env account keeps what Gloss was started with, as before profiles).
+ */
+const CLOUD_PROVIDER_VARS: Record<string, readonly string[]> = {
+  antigravity: [
+    'AGY_LLM_GATEWAY_URL', 'AGY_LLM_GATEWAY_API_KEY', 'AGY_LLM_GATEWAY_HEADERS', 'AGY_LLM_GATEWAY_MODELS', 'AGY_LLM_GATEWAY_WIRE_PROTOCOL',
+    'AGY_LLM_GATEWAY_TIER_FLASH_LITE', 'AGY_LLM_GATEWAY_TIER_FLASH', 'AGY_LLM_GATEWAY_TIER_PRO'
+  ],
+  opencode: [
+    'AWS_PROFILE', 'AWS_BEARER_TOKEN_BEDROCK', 'GOOGLE_CLOUD_PROJECT', 'GOOGLE_VERTEX_PROJECT', 'VERTEX_LOCATION', 'GOOGLE_CLOUD_LOCATION',
+    'GOOGLE_VERTEX_LOCATION', 'AZURE_RESOURCE_NAME', 'AZURE_API_KEY'
+  ]
+}
+
 export type AccountEnv = {
   /** Variables to set. */
   set: Record<string, string>
@@ -63,6 +78,8 @@ export type AccountEnv = {
   unset: string[]
   /** Codex settings merged into `CODEX_CONFIG`, which codex-acp passes to Codex as `-c` overrides (an Azure OpenAI account's provider and model). */
   codexConfig?: Record<string, unknown>
+  /** OpenCode settings merged into `OPENCODE_CONFIG_CONTENT` (a cloud account's provider, models and options). */
+  openCodeConfig?: Record<string, unknown>
 }
 
 /** Codex's settings for an Azure OpenAI account: a provider at the resource's v1 endpoint, and its deployment as the model. */
@@ -73,6 +90,87 @@ export function azureCodexConfig(resource: string, deployment: string): Record<s
     model: deployment,
     model_providers: { azure: { name: 'Azure OpenAI', base_url: base, env_key: 'AZURE_OPENAI_API_KEY', wire_api: 'responses' } }
   }
+}
+
+/** Azure's OpenAI-compatible base for Antigravity's gateway, which appends `/v1/chat/completions`. */
+export function azureGatewayUrl(resource: string): string {
+  const url = /^https:\/\//i.test(resource) ? resource.replace(/\/+$/, '').replace(/\/v1$/i, '') : `https://${resource}.openai.azure.com`
+  return /\/openai$/i.test(url) ? url : `${url}/openai`
+}
+
+/**
+ * OpenCode's Azure provider base URL for an endpoint given as a URL: its SDK adds `/v1` and the
+ * api-version only for `*.openai.azure.com` hosts, and appends the path as-is for others.
+ */
+export function azureOpenCodeBase(url: string): string {
+  const trimmed = url.replace(/\/+$/, '')
+  if (/\.openai\.azure\.com$/i.test(new URL(trimmed).hostname)) {
+    const base = trimmed.replace(/\/v1$/i, '')
+    return /\/openai$/i.test(base) ? base : `${base}/openai`
+  }
+  return /\/openai\/v1$/i.test(trimmed) ? trimmed : `${trimmed.replace(/\/openai$/i, '')}/openai/v1`
+}
+
+const OPENCODE_PROVIDER: Record<string, string> = { bedrock: 'amazon-bedrock', vertex: 'google-vertex', azure: 'azure' }
+
+/**
+ * OpenCode's settings for a cloud account: only that provider in the model picker, and for Azure
+ * its deployments (the first as the default and for titles) and the Chat Completions routes,
+ * which non-OpenAI deployments need. On Bedrock and Vertex OpenCode's own catalog is the list.
+ */
+export function openCodeCloudConfig(account: Account): Record<string, unknown> {
+  const id = OPENCODE_PROVIDER[account.provider ?? '']
+  const first = account.models?.[0]
+  const provider: Record<string, unknown> = {}
+  if (account.provider === 'azure') {
+    const options: Record<string, unknown> = { useCompletionUrls: true }
+    if (/^https:\/\//i.test(account.resource ?? '')) options.baseURL = azureOpenCodeBase(account.resource!)
+    provider.options = options
+  }
+  // Listed deployments join the provider's catalog entries (which keep their details); names the
+  // catalog lacks become pickable too. An unknown default model would otherwise be replaced by
+  // another one without a word.
+  if (account.models?.length) provider.models = Object.fromEntries(account.models.map((m) => [m, {}]))
+  return {
+    enabled_providers: [id],
+    ...(first ? { model: `${id}/${first}`, small_model: `${id}/${first}` } : {}),
+    ...(Object.keys(provider).length ? { provider: { [id]: provider } } : {})
+  }
+}
+
+const UNION_KEYS = ['instructions', 'skills', 'plugin', 'plugins']
+const MERGED_KEYS = ['agent', 'agents', 'mcp', 'provider']
+
+/**
+ * Merges OpenCode settings into others: lists of paths are joined, agents, MCP servers and
+ * providers merged by name (a provider's options and models one level deeper), anything else
+ * replaced by `patch`.
+ */
+export function mergeOpenCodeConfig(base: Record<string, unknown>, patch: Record<string, unknown>): Record<string, unknown> {
+  const out: Record<string, unknown> = { ...base, ...patch }
+  for (const key of UNION_KEYS) {
+    if (Array.isArray(base[key]) && Array.isArray(patch[key])) out[key] = [...new Set([...(base[key] as unknown[]), ...(patch[key] as unknown[])])]
+  }
+  for (const key of MERGED_KEYS) {
+    const a = base[key]
+    const b = patch[key]
+    if (!isRecord(a) || !isRecord(b)) continue
+    const merged: Record<string, unknown> = { ...a }
+    for (const [name, value] of Object.entries(b)) {
+      const before = merged[name]
+      if (key === 'provider' && isRecord(before) && isRecord(value)) {
+        const entry: Record<string, unknown> = { ...before, ...value }
+        for (const inner of ['options', 'models']) if (isRecord(before[inner]) && isRecord(value[inner])) entry[inner] = { ...before[inner], ...value[inner] }
+        merged[name] = entry
+      } else merged[name] = value
+    }
+    out[key] = merged
+  }
+  return out
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
 
 export type AccountsOptions = {
@@ -140,8 +238,9 @@ export class Accounts {
     if (account.native) return { set: {}, unset: [] }
     const a = FOLDER_AGENTS[agent]
     const set: Record<string, string> = {}
-    const unset = [...(a?.provider ?? [])]
+    const unset = [...(a?.provider ?? []), ...(account.kind === 'cloud' ? CLOUD_PROVIDER_VARS[agent] ?? [] : [])]
     let codexConfig: Record<string, unknown> | undefined
+    let openCodeConfig: Record<string, unknown> | undefined
     if (a) {
       set[a.homeVar] = this.accountHome(profile, agent, account)!
       for (const name of a.sharedVars ?? []) set[name] = this.sharedHome(profile, agent)!
@@ -191,25 +290,70 @@ export class Accounts {
         set.AZURE_OPENAI_API_KEY = key()
         codexConfig = azureCodexConfig(account.resource!, account.deployment!)
       }
+    } else if (account.kind === 'cloud' && agent === 'antigravity') {
+      // Antigravity's enterprise model gateway, speaking Chat Completions: it posts to
+      // `<url>/v1/chat/completions` with the key as a bearer token, and offers only the listed models.
+      const models = account.models ?? []
+      const secret = key()
+      if (account.provider === 'bedrock') set.AGY_LLM_GATEWAY_URL = `https://bedrock-mantle.${account.region!}.api.aws`
+      else if (account.provider === 'azure') {
+        set.AGY_LLM_GATEWAY_URL = azureGatewayUrl(account.resource!)
+        set.AGY_LLM_GATEWAY_HEADERS = `api-key: ${secret}`
+      } else if (account.provider === 'gateway') set.AGY_LLM_GATEWAY_URL = account.url!.replace(/\/+$/, '')
+      set.AGY_LLM_GATEWAY_API_KEY = secret
+      set.AGY_LLM_GATEWAY_WIRE_PROTOCOL = 'openai'
+      set.AGY_LLM_GATEWAY_MODELS = models.join(',')
+      // Subagents and titles otherwise ask for Gemini tiers the cloud doesn't serve.
+      if (models[0]) for (const tier of ['FLASH_LITE', 'FLASH', 'PRO']) set[`AGY_LLM_GATEWAY_TIER_${tier}`] = models[0]
+    } else if (account.kind === 'cloud' && agent === 'opencode') {
+      if (account.provider === 'bedrock') {
+        set.AWS_REGION = account.region!
+        if (account.awsProfile) set.AWS_PROFILE = account.awsProfile
+        else set.AWS_BEARER_TOKEN_BEDROCK = key()
+      } else if (account.provider === 'vertex') {
+        // Credentials come from the gcloud application-default login.
+        set.GOOGLE_CLOUD_PROJECT = account.project!
+        set.VERTEX_LOCATION = account.region!
+      } else if (account.provider === 'azure') {
+        if (!/^https:\/\//i.test(account.resource!)) set.AZURE_RESOURCE_NAME = account.resource!
+        set.AZURE_API_KEY = key()
+      }
+      openCodeConfig = openCodeCloudConfig(account)
     } else if (account.kind === 'env') {
       for (const name of account.variables ?? []) {
         const value = secrets.variables?.[name]
         if (value !== undefined) set[name] = value
       }
     }
-    return { set, unset: unset.filter((name) => !(name in set)), ...(codexConfig ? { codexConfig } : {}) }
+    return { set, unset: unset.filter((name) => !(name in set)), ...(codexConfig ? { codexConfig } : {}), ...(openCodeConfig ? { openCodeConfig } : {}) }
   }
 }
 
 /**
  * Applies an account's variables to an environment. Its Codex settings are merged into the
  * `CODEX_CONFIG` already there (the user's own and Gloss's plugin hooks and subagents), its
- * providers beside theirs.
+ * providers beside theirs. OpenCode's settings, from a cloud account or an `OPENCODE_CONFIG_CONTENT`
+ * in an env account, are merged into the one Gloss built (its instructions, skills and subagents).
  */
 export function withAccountEnv(base: NodeJS.ProcessEnv, account: AccountEnv): NodeJS.ProcessEnv {
   const env = { ...base }
   for (const name of account.unset) delete env[name]
   const next: NodeJS.ProcessEnv = { ...env, ...account.set }
+  const ownOpenCode = account.set.OPENCODE_CONFIG_CONTENT
+  if ((ownOpenCode !== undefined || account.openCodeConfig) && env.OPENCODE_CONFIG_CONTENT !== undefined) {
+    const parse = (raw: string, what: string): Record<string, unknown> => {
+      let value: unknown
+      try { value = JSON.parse(raw) } catch { value = undefined }
+      if (!isRecord(value)) throw new Error(`${what} must be a JSON object.`)
+      return value
+    }
+    let merged = parse(env.OPENCODE_CONFIG_CONTENT, 'OPENCODE_CONFIG_CONTENT')
+    if (ownOpenCode !== undefined) merged = mergeOpenCodeConfig(merged, parse(ownOpenCode, "The account's OPENCODE_CONFIG_CONTENT"))
+    if (account.openCodeConfig) merged = mergeOpenCodeConfig(merged, account.openCodeConfig)
+    next.OPENCODE_CONFIG_CONTENT = JSON.stringify(merged)
+  } else if (account.openCodeConfig) {
+    next.OPENCODE_CONFIG_CONTENT = JSON.stringify(account.openCodeConfig)
+  }
   if (account.codexConfig) {
     let own: Record<string, unknown> = {}
     try {
